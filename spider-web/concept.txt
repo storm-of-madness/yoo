@@ -1,0 +1,25 @@
+Background
+After learning that a giant spider possesses immense treasure, people begin competing to claim it. The spider’s web is inhabited by various residents—humans, monsters, and rival expeditions. You must avoid or overcome these threats to seize the treasure.
+
+Gameplay
+Establish a base outside the spider’s influence and build the strength needed to confront it. Through repeated runs, if your adventurers are captured, you can recruit new ones to rescue them. Cooperate until you are strong enough to defeat the giant spider—or steal its treasure and escape.
+
+A team consists of three adventurers. Moving across spider webs creates vibrations, causing the giant spider to react and gradually approach. Use various mechanics and items to avoid encountering it. If you lack the strength to defeat the spider, you will be captured and sealed at the center of the web.
+
+Treasure is scattered throughout the web, but the most important one lies within the spider’s belly.
+
+Items
+
+Equipment: Shoes that reduce adhesion to webs, sharp swords that can cut through web attacks, etc.
+
+Pets
+
+Snail: Even if the adventurer is captured, it safely returns to the base. Can carry one valuable item.
+Butterfly: Can lure the giant spider by applying honey to a location and creating vibrations. If caught, it gets eaten.
+Frog: Combat pet that can attack insect-type monsters.
+
+Stats
+
+Strength: Directly affects combat power
+Agility: Allows faster and quieter movement on webs
+Wisdom: Makes it easier to discover mechanics and hidden elements

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Spider Web — Heist (Side View)</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #05050a; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; color: rgba(255,255,255,0.85); }
+
+    #main {
+      position: fixed; left: 0; top: 0;
+      width: 50vw; height: 100vh;
+      display: block;
+      background: #05050b;
+    }
+    #minimap-wrap {
+      position: fixed; right: 0; top: 0;
+      width: 50vw; height: 100vh;
+      display: flex; flex-direction: column;
+      background: radial-gradient(circle at 50% 50%, #0c0c18 0%, #05050b 70%, #02020a 100%);
+      border-left: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    #minimap-wrap .title {
+      position: absolute; left: 12px; top: 10px;
+      font: 10px/1 -apple-system, system-ui, sans-serif;
+      letter-spacing: 0.18em; color: rgba(255, 255, 255, 0.45);
+      user-select: none; pointer-events: none;
+    }
+    #minimap {
+      flex: 1; display: block; width: 100%; height: 100%;
+      cursor: pointer;
+    }
+
+    .hidden { display: none !important; }
+
+    #hud {
+      position: fixed; left: 14px; top: 14px;
+      font: 12px/1.45 -apple-system, system-ui, sans-serif;
+      color: rgba(255, 255, 255, 0.88);
+      background: rgba(10, 8, 18, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 6px; padding: 10px 14px; min-width: 210px;
+      pointer-events: none; user-select: none; backdrop-filter: blur(6px);
+    }
+    #hud-run   { font-weight: 600; font-size: 14px; color: #fff; }
+    #hud-turn  { margin-top: 2px; color: rgba(235, 235, 255, 0.90); }
+    #hud-spider{ margin-top: 3px; color: rgba(255, 200, 160, 0.85); }
+    #hud-vibs  { margin-top: 3px; color: rgba(255, 235, 170, 0.75); font-size: 11px; }
+    #hud-main  { margin-top: 3px; color: rgba(255, 200, 110, 0.95); font-weight: 600; }
+    #hud-gold  { margin-top: 3px; color: rgba(255, 220, 120, 0.95); }
+
+    #team {
+      position: fixed;
+      left: calc(50vw - 236px); top: 14px;
+      display: flex; flex-direction: column; gap: 6px;
+      font: 12px/1.35 -apple-system, system-ui, sans-serif;
+      background: rgba(10, 8, 18, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 6px; padding: 10px 12px;
+      backdrop-filter: blur(6px);
+      min-width: 196px; max-width: 220px;
+      user-select: none;
+    }
+    #team .hdr {
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 11px; color: rgba(255, 255, 255, 0.55);
+      letter-spacing: 0.1em; text-transform: uppercase;
+    }
+    #team .hprow { display: flex; align-items: center; gap: 6px; }
+    #team .hpbar {
+      flex: 1; height: 8px; border-radius: 4px;
+      background: rgba(255, 255, 255, 0.1); overflow: hidden;
+    }
+    #team .hpfill {
+      height: 100%; border-radius: 4px;
+      background: linear-gradient(90deg, #4ec27a, #62e698);
+      transition: width 0.2s ease-out;
+    }
+    #team .hpfill.mid { background: linear-gradient(90deg, #e0b24e, #f4c878); }
+    #team .hpfill.lo  { background: linear-gradient(90deg, #c74a4a, #e87070); }
+    #team .hptext { font-size: 11px; color: rgba(255, 255, 255, 0.8); min-width: 56px; text-align: right; }
+
+    #team .member {
+      display: flex; gap: 8px; align-items: center;
+      padding: 4px 0; border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    #team .member:first-of-type { border-top: 0; }
+    #team .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      box-shadow: 0 0 6px currentColor; flex: 0 0 auto;
+    }
+    #team .nm { font-weight: 600; color: rgba(255, 255, 255, 0.95); font-size: 11px; }
+    #team .rl { font-size: 10px; color: rgba(255, 255, 255, 0.55); }
+    #team .st { font-size: 10px; color: rgba(255, 255, 255, 0.75); }
+    #team .items { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    #team .pill {
+      font-size: 10px; padding: 2px 6px; border-radius: 3px;
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(255, 255, 255, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    #team .pill.zero { opacity: 0.3; }
+
+    #actions {
+      position: fixed; left: 25vw; bottom: 48px;
+      transform: translateX(-50%);
+      display: flex; gap: 10px;
+      padding: 8px 10px;
+      background: rgba(10, 8, 18, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 8px; backdrop-filter: blur(6px);
+      user-select: none;
+    }
+    #actions button {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: rgba(255, 255, 255, 0.92);
+      padding: 8px 14px; border-radius: 5px; cursor: pointer;
+      font: 12px/1 -apple-system, system-ui, sans-serif;
+    }
+    #actions button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+    #actions button.armed {
+      background: rgba(120, 220, 255, 0.30);
+      border-color: rgba(120, 220, 255, 0.75);
+      color: #fff;
+    }
+    #actions button.attack {
+      background: rgba(220, 60, 60, 0.32);
+      border-color: rgba(255, 100, 100, 0.75);
+      color: #fff;
+    }
+    #actions button.attack:hover:not(:disabled) { background: rgba(220, 60, 60, 0.50); }
+    #actions button:disabled { opacity: 0.4; cursor: default; }
+
+    #spiderHp {
+      position: fixed; left: 25vw; bottom: 110px;
+      transform: translateX(-50%);
+      display: flex; gap: 8px; align-items: center;
+      padding: 6px 12px;
+      background: rgba(60, 10, 20, 0.78);
+      border: 1px solid rgba(255, 80, 80, 0.55);
+      border-radius: 20px;
+      font: 11px/1 -apple-system, system-ui, sans-serif;
+      color: rgba(255, 220, 220, 0.95);
+      user-select: none;
+    }
+    #spiderHp .bar {
+      width: 200px; height: 8px; border-radius: 4px;
+      background: rgba(255, 255, 255, 0.12); overflow: hidden;
+    }
+    #spiderHp .fill {
+      height: 100%; border-radius: 4px;
+      background: linear-gradient(90deg, #a81818, #e74d4d);
+      transition: width 0.25s ease-out;
+    }
+
+    #log {
+      position: fixed; left: 14px; bottom: 48px;
+      min-width: 260px; max-width: 34vw;
+      padding: 8px 12px; font: 11px/1.55 -apple-system, system-ui, sans-serif;
+      color: rgba(255, 255, 255, 0.75);
+      background: rgba(10, 8, 18, 0.6);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 6px; backdrop-filter: blur(6px);
+      pointer-events: none; user-select: none;
+    }
+    #log .line { opacity: 0.55; }
+    #log .line:last-child { opacity: 1.0; color: rgba(255, 235, 180, 0.95); }
+
+    #hint {
+      position: fixed; left: 14px; bottom: 14px;
+      color: rgba(255, 255, 255, 0.5);
+      font: 11px/1.4 -apple-system, system-ui, sans-serif;
+      pointer-events: none; user-select: none; max-width: 40vw;
+    }
+
+    #aimbar {
+      position: fixed; left: 25vw; top: 14px;
+      transform: translateX(-50%);
+      padding: 8px 14px;
+      background: rgba(80, 180, 240, 0.28);
+      border: 1px solid rgba(120, 220, 255, 0.8);
+      border-radius: 6px;
+      color: #fff; font: 12px/1.3 -apple-system, system-ui, sans-serif;
+      backdrop-filter: blur(6px); user-select: none;
+      display: flex; gap: 10px; align-items: center;
+    }
+    #aimbar button {
+      background: rgba(255, 255, 255, 0.14); border: 0;
+      color: #fff; padding: 4px 10px; border-radius: 4px; cursor: pointer;
+      font: inherit;
+    }
+
+    #banner {
+      position: fixed; left: 25vw; top: 40%;
+      transform: translate(-50%, -50%);
+      padding: 22px 40px; font-size: 22px; font-weight: 700;
+      border-radius: 10px; letter-spacing: 0.03em;
+      pointer-events: none; text-align: center;
+      backdrop-filter: blur(8px);
+    }
+    #banner.win  { background: rgba(40, 160, 80, 0.78); color: #fff; box-shadow: 0 0 40px rgba(80, 255, 150, 0.55); }
+    #banner.lose { background: rgba(180, 40, 40, 0.78); color: #fff; box-shadow: 0 0 40px rgba(255, 90, 90, 0.5); }
+    #banner .sub { display: block; margin-top: 6px; font-size: 13px; font-weight: 500; opacity: 0.9; }
+  </style>
+</head>
+<body>
+  <canvas id="main"></canvas>
+  <div id="minimap-wrap">
+    <div class="title">WEB MAP · TOP VIEW</div>
+    <canvas id="minimap"></canvas>
+  </div>
+
+  <div id="hud">
+    <div id="hud-run">Run 1</div>
+    <div id="hud-turn">Turn 1</div>
+    <div id="hud-spider">Spider 24/24</div>
+    <div id="hud-vibs">No vibrations</div>
+    <div id="hud-main">Gem in spider's belly</div>
+    <div id="hud-gold">Party gold: 0</div>
+  </div>
+
+  <div id="team"></div>
+
+  <div id="actions"></div>
+
+  <div id="log"></div>
+
+  <div id="aimbar" class="hidden">
+    <span id="aimText">Click any web node to hurl honey</span>
+    <button id="aimCancel">Cancel</button>
+  </div>
+
+  <div id="banner" class="hidden"></div>
+
+  <div id="hint">
+    <b>Click an adjacent node on the minimap</b> to travel · Each intersection is a place (village, shop, monster, etc.) · Shown as a 2D scene on the left · Spider moves every turn
+  </div>
+
+  <script src="main.js"></script>
+</body>
+</html>
