@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"D:/Projects/game-demos/.claude/hooks/log-agent-tokens.js\""
+          }
+        ]
+      }
+    ]
+  }
+}

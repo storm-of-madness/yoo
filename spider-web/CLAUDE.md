@@ -34,3 +34,22 @@ Turn system (in `main.js`):
 Scene entities: the shader receives `uChar[3]`, `uCharCol[3]`, `uSpider`, `uAdj[16]`, `uVib[6]`, `uPickPos`, and `uActiveIdx`. Material ids 0–7 are silk / spider / char₀ / char₁ / char₂ / pick / adjacency / vibration; the active character gets an extra pulsing glow driven by `uActiveIdx` inside the shader. `mapSpider()` adds eight radial leg capsules around the body sphere.
 
 Animation: `anim.chars[i]` and `anim.spider` each hold `{from,to,t0,duration,onDone}`; `tickAnim()` smoothsteps positions per-frame. `busy()` blocks clicks + hides adjacency markers while any animation is running. Callbacks chain the player move → optional spider move → battle check so everything resolves in sequence.
+
+## Directory Structure
+
+```
+game-demos/
+├── CLAUDE.md                        # workspace mandate (genre: rogue-like, multi-player, co-op)
+├── .claude/
+│   └── agents/                      # shared sub-agents (inherited by all demos)
+│       ├── game-director.md         # content design: maps, monsters, characters, items
+│       ├── game-architect.md        # entity/state/invariant review — use before new systems
+│       └── game-play-implementer.md # rules, turn logic, AI behavior (no graphics/network)
+└── spider-web/                      # this demo
+    ├── CLAUDE.md                    # this file — demo-specific architecture notes
+    ├── concept.txt                  # game design / fiction source of truth
+    ├── index.html                   # entry point — opens from file:// or static server
+    └── main.js                      # game logic (vanilla, no build step)
+```
+
+Each demo is self-contained — no build step, no dependencies. Workspace-level sub-agents are available to every demo.

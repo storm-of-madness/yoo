@@ -1,7 +1,14 @@
 {
   "permissions": {
     "allow": [
-      "Bash(node --check D:/Projects/game-demos/spider-web/main.js)"
+      "Bash(node --check D:/Projects/game-demos/spider-web/main.js)",
+      "Bash(python *)",
+      "Bash(curl:*)",
+      "Bash(mkdir:*)",
+      "WebSearch",
+      "Read(//d/Projects/game-demos/.claude/**)",
+      "Read(//c/Users/Yoo/.claude/**)",
+      "Bash(py --version)"
     ]
   }
 }

@@ -9,15 +9,113 @@
   const RINGS   = 12;
   const MAX_R   = 1.9;
   const RING_P  = 1.35;
-  const SPIDER_EVERY   = 1;
+  const SPIDER_EVERY   = 2;
   const VIBRATION_TTL  = 3;
   const HONEY_STRENGTH = 3;
   const HONEY_TTL      = 5;
-  const TEAM_MAX_HP    = 30;
-  const SPIDER_MAX_HP  = 24;
-  const SPIDER_DMG     = 4;
+  const SPIDER_MAX_HP  = 400;
+  const SPIDER_SPEED   = 90;
+  const MONSTER_SPEED  = 50;
+  const ATB_THRESHOLD  = 100;
+  const RUN_SUCCESS    = 0.30;
   const BASE_SPOKES    = [0, 1, 15, 2, 14];
   const MAX_COCOONS    = 9;
+
+  // ===== Classes & skills ==================================================
+  // Fixed 3-member party: slot 0 Fighter (phys), 1 Magician (mag), 2 Healer.
+  const CLASSES = {
+    fighter:  { role: 'Fighter',  color: [0.92, 0.30, 0.20], bias: 'STR', hp: 14, speed: 80, skills: ['slash', 'powerStrike'], starter: 'sword' },
+    magician: { role: 'Magician', color: [0.55, 0.50, 1.00], bias: 'WIS', hp:  8, speed: 60, skills: ['arcBolt', 'emberBurst'], starter: 'honey' },
+    healer:   { role: 'Healer',   color: [0.50, 0.95, 0.85], bias: 'WIS', hp: 10, speed: 70, skills: ['mend', 'barrier', 'whisperStrike'], starter: 'snail' },
+  };
+  const CLASS_ORDER = ['fighter', 'magician', 'healer'];
+
+  // Skill defs. target: 'enemy' | 'allEnemies' | 'ally' | 'self'.
+  // execute(actor, target) returns a log line; mutates state via helpers.
+  const SKILLS = {
+    slash: {
+      name: 'Slash', glyph: '⚔', target: 'enemy', cooldown: 0,
+      describe: (m) => `1 enemy · ${effStat(m,'str') + 3 + getDmgBonus(m) + getSkillBonus(m,'slash')} dmg`,
+      execute: (actor, target) => {
+        spawnAttackFx(memberRef(actor), enemyRefFor(target), 'rgba(255, 120, 100, %A%)', 'line');
+        const dmg = effStat(actor, 'str') + 3 + getDmgBonus(actor) + getSkillBonus(actor, 'slash');
+        return damageEnemy(target, dmg, `${actor.name}'s Slash`);
+      },
+    },
+    powerStrike: {
+      name: 'Power Strike', glyph: '💥', target: 'enemy', cooldown: 2,
+      describe: (m) => {
+        const cd = Math.max(1, 2 + (skillParam(m, 'powerStrike_cd') || 0));
+        return `1 enemy · ${effStat(m,'str') + 8 + getDmgBonus(m) + getSkillBonus(m,'powerStrike')} dmg · CD ${cd}`;
+      },
+      execute: (actor, target) => {
+        spawnAttackFx(memberRef(actor), enemyRefFor(target), 'rgba(255, 180, 80, %A%)', 'line');
+        const dmg = effStat(actor, 'str') + 8 + getDmgBonus(actor) + getSkillBonus(actor, 'powerStrike');
+        return damageEnemy(target, dmg, `${actor.name}'s Power Strike`);
+      },
+    },
+    arcBolt: {
+      name: 'Arc Bolt', glyph: '⚡', target: 'enemy', cooldown: 0,
+      describe: (m) => `1 enemy · ${effStat(m,'wis') + 4 + getDmgBonus(m) + getSkillBonus(m,'arcBolt')} dmg`,
+      execute: (actor, target) => {
+        spawnAttackFx(memberRef(actor), enemyRefFor(target), 'rgba(140, 200, 255, %A%)', 'line');
+        const dmg = effStat(actor, 'wis') + 4 + getDmgBonus(actor) + getSkillBonus(actor, 'arcBolt');
+        return damageEnemy(target, dmg, `${actor.name}'s Arc Bolt`);
+      },
+    },
+    emberBurst: {
+      name: 'Ember Burst', glyph: '🔥', target: 'allEnemies', cooldown: 3,
+      describe: (m) => `all enemies · ${effStat(m,'wis') + 3 + getDmgBonus(m) + getSkillBonus(m,'emberBurst')} each · CD 3`,
+      execute: (actor) => {
+        // AoE ring at the caster + one line per enemy
+        spawnAttackFx(memberRef(actor), null, 'rgba(255, 180, 80, %A%)', 'aoe');
+        if (state.battle) {
+          for (const p of state.battle.participants) {
+            if (p.kind === 'enemy' && !enemyDefeated(p.enemy)) {
+              spawnAttackFx(memberRef(actor), enemyRefFor(p.enemy), 'rgba(255, 160, 100, %A%)', 'line');
+            }
+          }
+        }
+        const dmg = effStat(actor, 'wis') + 3 + getDmgBonus(actor) + getSkillBonus(actor, 'emberBurst');
+        return damageAllEnemies(dmg, `${actor.name}'s Ember Burst`);
+      },
+    },
+    mend: {
+      name: 'Mend', glyph: '✨', target: 'ally', cooldown: 0,
+      describe: (m) => `ally · +${8 + getSkillBonus(m,'mend')} HP`,
+      execute: (actor, target) => {
+        spawnAttackFx(memberRef(actor), memberRef(target), 'rgba(130, 255, 170, %A%)', 'heal');
+        return healMember(target, 8 + getSkillBonus(actor, 'mend'), `${actor.name}'s Mend`);
+      },
+    },
+    barrier: {
+      name: 'Weave Barrier', glyph: '🛡', target: 'ally', cooldown: 3,
+      describe: (m) => `ally · next hit halved · ${3 + (skillParam(m,'barrier_ttl') || 0)}t · CD 3`,
+      execute: (actor, target) => {
+        spawnAttackFx(memberRef(actor), memberRef(target), 'rgba(160, 210, 255, %A%)', 'shield');
+        target.statusEffects = target.statusEffects.filter(s => s.type !== 'barrier');
+        const ttl = 3 + (skillParam(actor, 'barrier_ttl') || 0);
+        target.statusEffects.push({ type: 'barrier', ttl });
+        return `🛡 ${target.name} is warded by silk.`;
+      },
+    },
+    whisperStrike: {
+      name: 'Whisper Strike', glyph: '🌬', target: 'enemy', cooldown: 0,
+      describe: (m) => `1 enemy · ${effStat(m,'wis') + 1 + getDmgBonus(m) + getSkillBonus(m,'whisperStrike')} dmg`,
+      execute: (actor, target) => {
+        spawnAttackFx(memberRef(actor), enemyRefFor(target), 'rgba(200, 160, 255, %A%)', 'line');
+        const dmg = effStat(actor, 'wis') + 1 + getDmgBonus(actor) + getSkillBonus(actor, 'whisperStrike');
+        return damageEnemy(target, dmg, `${actor.name}'s Whisper Strike`);
+      },
+    },
+  };
+
+  // Big-spider attack cycle. Picked in order each time the spider acts.
+  const SPIDER_SKILLS = [
+    { name: 'Fang Rake',  glyph: '🦷', target: 'random',     dmg: 6 },
+    { name: 'Silk Sweep', glyph: '🕸', target: 'all',        dmg: 3 },
+    { name: 'Venom Bite', glyph: '☠',  target: 'highestHp', dmg: 8 },
+  ];
 
   const sw = (2 * Math.PI) / SPOKES;
   const nodeKey = (n) => n.ring === 0 ? 'H' : (n.ring * 100 + n.spoke);
@@ -71,8 +169,45 @@
   // ===== Node types ========================================================
   const nodeData = new Map();
   const MONSTER_NAMES = ['Silken Drake', 'Web Rat', 'Thread Wraith', 'Silk Maw', 'Silt Lurker', 'Cobweb Imp'];
-  const PRICES = { shoes: 15, sword: 30, honey: 10, snail: 25, frog: 20 };
-  const ITEM_GLYPH = { shoes: '👟', sword: '⚔', honey: '🦋', snail: '🐌', frog: '🐸' };
+  // ===== Items registry ====================================================
+  // kind = 'consumable' | 'weapon' | 'body' | 'trinket'.
+  // stats = flat deltas applied while equipped. dmgBonus adds to damaging skills
+  // the class can cast. skillBonus is a named scalar (e.g. {mend:+3}).
+  const ITEMS = {
+    shoes: { kind: 'consumable', glyph: '👟', price: 15, name: 'Silk Shoes' },
+    sword: { kind: 'consumable', glyph: '⚔',  price: 30, name: 'Edge Kit' },
+    honey: { kind: 'consumable', glyph: '🦋', price: 10, name: 'Honey' },
+    snail: { kind: 'consumable', glyph: '🐌', price: 25, name: 'Snail' },
+    frog:  { kind: 'consumable', glyph: '🐸', price: 20, name: 'Frog' },
+    salve: { kind: 'consumable', glyph: '🩹', price: 12, name: 'Salve', heal: 6 },
+    moth:  { kind: 'consumable', glyph: '🪰', price: 14, name: 'Moth Decoy', decoyTtl: 4, decoyStrength: 2 },
+    ember: { kind: 'consumable', glyph: '🔥', price: 22, name: 'Ember Vial', aoe: 5 },
+    cocoon_sap: { kind: 'consumable', glyph: '🍯', price: 70, name: 'Cocoon Sap', buff: 3 },
+
+    chipped_saber:    { kind: 'weapon', glyph: '🗡', cls: 'fighter',  tier: 1, price: 40, name: 'Chipped Saber',    stats: { str: 2 }, dmgBonus: 1 },
+    silkcutter_axe:   { kind: 'weapon', glyph: '🪓', cls: 'fighter',  tier: 2, price: 95, name: 'Silkcutter Axe',   stats: { str: 3 }, dmgBonus: 3 },
+    fang_cleaver:     { kind: 'weapon', glyph: '🗡', cls: 'fighter',  tier: 3, price: 0,  name: 'Fang Cleaver',     stats: { str: 4 }, dmgBonus: 5, skillBonus: { powerStrike: 3 } },
+    dew_rod:          { kind: 'weapon', glyph: '🪄', cls: 'magician', tier: 1, price: 40, name: 'Dew Rod',          stats: { wis: 2 }, dmgBonus: 1 },
+    amber_focus:      { kind: 'weapon', glyph: '🔮', cls: 'magician', tier: 2, price: 95, name: 'Amber Focus',      stats: { wis: 3 }, dmgBonus: 2, skillBonus: { emberBurst: 2 } },
+    stormpetal_staff: { kind: 'weapon', glyph: '⚡', cls: 'magician', tier: 3, price: 0,  name: 'Stormpetal Staff', stats: { wis: 4 }, dmgBonus: 4, skillBonus: { arcBolt: 3 } },
+    bone_whistle:     { kind: 'weapon', glyph: '🪈', cls: 'healer',   tier: 1, price: 40, name: 'Bone Whistle',     stats: { wis: 2 }, skillBonus: { mend: 1 } },
+    silk_censer:      { kind: 'weapon', glyph: '🫖', cls: 'healer',   tier: 2, price: 95, name: 'Silk-Bound Censer',stats: { wis: 3 }, skillBonus: { mend: 3 } },
+    choir_reed:       { kind: 'weapon', glyph: '🎺', cls: 'healer',   tier: 3, price: 0,  name: 'Choir Reed',       stats: { wis: 4 }, skillBonus: { mend: 4, barrier_ttl: 1 } },
+
+    chitin_plate:     { kind: 'body', glyph: '🛡', cls: 'fighter',  price: 60, name: 'Chitin Plate',    stats: { hp: 6, agi: -1 } },
+    gossamer_robe:    { kind: 'body', glyph: '👕', cls: 'magician', price: 60, name: 'Gossamer Robe',   stats: { wis: 1, hp: 3 } },
+    moth_silk_shawl:  { kind: 'body', glyph: '🧣', cls: 'healer',   price: 60, name: 'Moth-Silk Shawl', stats: { hp: 4, agi: 1 } },
+
+    battle_pulse:     { kind: 'trinket', glyph: '💢', cls: 'fighter',  price: 80, name: 'Battle Pulse',     stats: { str: 1 }, skillBonus: { powerStrike_cd: -1 } },
+    ashglass_lens:    { kind: 'trinket', glyph: '🔍', cls: 'magician', price: 80, name: 'Ashglass Lens',    stats: { wis: 1 }, skillBonus: { emberBurst_carryover: 1 } },
+    tideheart_locket: { kind: 'trinket', glyph: '🌀', cls: 'healer',   price: 80, name: 'Tideheart Locket', stats: { wis: 1 }, skillBonus: { barrier_ttl: 2 } },
+  };
+  const CONSUMABLE_IDS = Object.keys(ITEMS).filter(k => ITEMS[k].kind === 'consumable');
+  const CONSUMABLE_CAP = 9;
+  // Back-compat aliases used elsewhere:
+  const PRICES = {};
+  const ITEM_GLYPH = {};
+  for (const k of Object.keys(ITEMS)) { PRICES[k] = ITEMS[k].price; ITEM_GLYPH[k] = ITEMS[k].glyph; }
   const TYPE_LABEL = {
     hub: "Spider's Lair", base: 'Forest Base', village: 'Silk Village',
     shop: 'Silk Market', monster: 'Ambush', treasure: 'Glimmer', empty: 'Lonely Strand',
@@ -106,11 +241,7 @@
     for (let i = 0; i < counts.shop && idx < available.length; i++, idx++) {
       nodeData.set(nodeKey(available[idx]), {
         type: 'shop',
-        stock: {
-          shoes: rand(0, 2), sword: Math.random() < 0.6 ? 1 : 0,
-          honey: rand(1, 3), snail: Math.random() < 0.5 ? 1 : 0,
-          frog:  Math.random() < 0.5 ? 1 : 0,
-        },
+        stock: rollShopStock(),
         keeper: rand(0, 1),
       });
     }
@@ -137,49 +268,194 @@
 
   // ===== Recruits ==========================================================
   const NAME_POOL = ['Ivor','Lira','Orren','Kael','Brynn','Tessa','Mira','Ronan','Sable','Piotr','Ysra','Daven','Nyx','Aldo','Reza','Corin','Hale','Juno','Vex'];
-  const ROLES = [
-    { role: 'Warrior', color: [0.92, 0.25, 0.18], bias: 'STR', starter: 'sword' },
-    { role: 'Scout',   color: [0.20, 0.82, 0.55], bias: 'AGI', starter: 'shoes' },
-    { role: 'Scholar', color: [0.40, 0.60, 1.00], bias: 'WIS', starter: 'honey' },
-    { role: 'Rogue',   color: [0.95, 0.55, 0.95], bias: 'AGI', starter: 'snail' },
-    { role: 'Ranger',  color: [0.85, 0.80, 0.35], bias: 'STR', starter: 'frog'  },
-    { role: 'Healer',  color: [0.45, 0.90, 0.90], bias: 'WIS', starter: 'snail' },
-  ];
   let nameCursor = 0;
   const pickName = () => NAME_POOL[(nameCursor++) % NAME_POOL.length];
   function rollStat(bias, key) {
     const base = 3 + Math.floor(Math.random() * 4);
     return bias === key ? base + 3 : base;
   }
-  function makeMember(role) {
+  const STARTER_WEAPON = { fighter: 'chipped_saber', magician: 'dew_rod', healer: 'bone_whistle' };
+
+  // Shop stock: "always" items always appear; others roll per-shop.
+  const SHOP_STOCK_TABLE = [
+    { id: 'shoes', always: true, count: [1, 2] },
+    { id: 'honey', always: true, count: [1, 3] },
+    { id: 'salve', always: true, count: [1, 2] },
+    { id: 'sword', p: 0.60, count: [1, 1] },
+    { id: 'snail', p: 0.50, count: [1, 1] },
+    { id: 'frog',  p: 0.50, count: [1, 1] },
+    { id: 'moth',  p: 0.70, count: [1, 2] },
+    { id: 'ember', p: 0.40, count: [1, 1] },
+    { id: 'chipped_saber', p: 0.35 }, { id: 'dew_rod',     p: 0.35 }, { id: 'bone_whistle', p: 0.35 },
+    { id: 'silkcutter_axe', p: 0.12 }, { id: 'amber_focus', p: 0.12 }, { id: 'silk_censer',  p: 0.12 },
+    { id: 'cocoon_sap',     p: 0.08 },
+  ];
+  function rollShopStock() {
+    const stock = {};
+    for (const entry of SHOP_STOCK_TABLE) {
+      if (entry.always || Math.random() < entry.p) {
+        const [lo, hi] = entry.count || [1, 1];
+        stock[entry.id] = (stock[entry.id] || 0) + rand(lo, hi);
+      }
+    }
+    return stock;
+  }
+
+  // Drop tables per monster variant (0=drake,1=rat,2=wraith,3=lurker).
+  const DROP_TABLES = {
+    0: {
+      common:   ['shoes', 'salve'],
+      uncommon: ['sword', 'chipped_saber'],
+      rare:     ['silkcutter_axe', 'chitin_plate'],
+    },
+    1: {
+      common:   ['shoes', 'moth'],
+      uncommon: ['battle_pulse', 'moth_silk_shawl'],
+      rare:     ['ashglass_lens', 'tideheart_locket'],
+    },
+    2: {
+      common:   ['honey', 'moth'],
+      uncommon: ['dew_rod', 'gossamer_robe', 'ember'],
+      rare:     ['amber_focus', 'silk_censer'],
+    },
+    3: {
+      common:   ['honey', 'salve', 'frog'],
+      uncommon: ['snail', 'frog', 'cocoon_sap'],
+      rare:     ['cocoon_sap', 'silkcutter_axe', 'amber_focus', 'silk_censer'],
+    },
+  };
+  // T3 weapons: 100% from spider boss (one per class), 2% overflow on any rare roll.
+  const T3_BY_CLASS = { fighter: 'fang_cleaver', magician: 'stormpetal_staff', healer: 'choir_reed' };
+  function rollMonsterDrop(enemy) {
+    const variant = enemy.ref && enemy.ref.variant != null ? enemy.ref.variant : 0;
+    const table = DROP_TABLES[variant] || DROP_TABLES[0];
+    const r = Math.random();
+    let bucket, goldLo, goldHi;
+    if (r < 0.60)      { bucket = 'common';   goldLo = 3;  goldHi = 6; }
+    else if (r < 0.90) { bucket = 'uncommon'; goldLo = 6;  goldHi = 12; }
+    else               { bucket = 'rare';     goldLo = 12; goldHi = 20; }
+    let drops = [...(table[bucket] || [])];
+    // Rare-roll 2% overflow: sprinkle a random T3 weapon in.
+    if (bucket === 'rare' && Math.random() < 0.02) drops.push(T3_BY_CLASS[CLASS_ORDER[rand(0, 2)]]);
+    const pickedId = drops[rand(0, drops.length - 1)];
+    const goldBonus = rand(goldLo, goldHi);
+    return { id: pickedId, gold: goldBonus, bucket };
+  }
+  function rollSpiderDrop() {
+    // One T3 for each class, guaranteed, plus a chunk of gold.
+    return { ids: Object.values(T3_BY_CLASS), gold: rand(30, 60) };
+  }
+  function makeMember(classKey) {
+    const cls = CLASSES[classKey];
     return {
-      name: pickName(), role: role.role, color: role.color.slice(),
+      name: pickName(), role: cls.role, color: cls.color.slice(),
+      cls: classKey,
+      hp: cls.hp, maxHp: cls.hp,
+      speed: cls.speed,
       stats: {
-        strength: rollStat(role.bias, 'STR'),
-        agility:  rollStat(role.bias, 'AGI'),
-        wisdom:   rollStat(role.bias, 'WIS'),
+        strength: rollStat(cls.bias, 'STR'),
+        agility:  rollStat(cls.bias, 'AGI'),
+        wisdom:   rollStat(cls.bias, 'WIS'),
       },
-      starter: role.starter,
+      cooldowns: {},     // skillId -> turns remaining
+      statusEffects: [], // [{ type, ttl }]
+      starter: cls.starter,
+      equipped: { weapon: STARTER_WEAPON[classKey] || null, body: null, trinket: null },
     };
   }
   function newTeam() {
-    const used = new Set(); const members = [];
-    for (let i = 0; i < 3; i++) {
-      let r, g = 0;
-      do { r = ROLES[Math.floor(Math.random() * ROLES.length)]; g++; }
-      while (used.has(r.role) && g < 20);
-      used.add(r.role);
-      members.push(makeMember(r));
-    }
-    const items = { shoes: 0, sword: 0, honey: 0, snail: 0, frog: 0 };
-    for (const m of members) items[m.starter]++;
+    const members = CLASS_ORDER.map(makeMember);
+    const items = {};
+    for (const k of CONSUMABLE_IDS) items[k] = 0;
+    for (const m of members) if (items[m.starter] !== undefined) items[m.starter]++;
     items.honey += 1;
     return {
       members,
       ring: RINGS, spoke: 0,
-      hp: TEAM_MAX_HP, maxHp: TEAM_MAX_HP,
-      items, carrying: null, inBattle: false,
+      items, carrying: null,
     };
+  }
+
+  // ===== Equipment helpers =================================================
+  function equippedDefs(m) {
+    const out = [];
+    for (const slot of ['weapon', 'body', 'trinket']) {
+      const id = m.equipped && m.equipped[slot];
+      if (id && ITEMS[id]) out.push(ITEMS[id]);
+    }
+    return out;
+  }
+  function statDelta(m, key) {
+    let d = 0;
+    for (const def of equippedDefs(m)) if (def.stats && def.stats[key]) d += def.stats[key];
+    return d;
+  }
+  function effStat(m, key) {
+    const base = key === 'str' ? m.stats.strength : key === 'agi' ? m.stats.agility : key === 'wis' ? m.stats.wisdom : 0;
+    return Math.max(0, base + statDelta(m, key));
+  }
+  function getDmgBonus(m) {
+    let b = 0;
+    for (const def of equippedDefs(m)) if (def.dmgBonus) b += def.dmgBonus;
+    return b;
+  }
+  function getSkillBonus(m, skillId) {
+    let b = 0;
+    for (const def of equippedDefs(m)) {
+      if (def.skillBonus && def.skillBonus[skillId]) b += def.skillBonus[skillId];
+    }
+    return b;
+  }
+  function skillParam(m, key) {
+    let v = 0;
+    for (const def of equippedDefs(m)) {
+      if (def.skillBonus && def.skillBonus[key]) v += def.skillBonus[key];
+    }
+    return v;
+  }
+  // Does adding/swapping item `id` on member `m` violate the stack ceiling?
+  // Rules: +6 any single stat, +8 hp.
+  function wouldOverflow(m, slot, id) {
+    const proposed = { ...m.equipped, [slot]: id };
+    const tmp = { ...m, equipped: proposed };
+    for (const k of ['str', 'agi', 'wis']) if (statDelta(tmp, k) > 6) return true;
+    if (statDelta(tmp, 'hp') > 8) return true;
+    return false;
+  }
+  // Equip to the correct slot. Returns true if equipped, false if rejected.
+  function equipItem(m, id) {
+    const def = ITEMS[id]; if (!def) return false;
+    if (def.cls && def.cls !== m.cls) return false;
+    const slot = def.kind; // 'weapon' | 'body' | 'trinket'
+    if (!['weapon','body','trinket'].includes(slot)) return false;
+    if (wouldOverflow(m, slot, id)) return false;
+    // Apply hp max change on equip/unequip.
+    const prevHpBonus = statDelta(m, 'hp');
+    m.equipped[slot] = id;
+    const nextHpBonus = statDelta(m, 'hp');
+    const diff = nextHpBonus - prevHpBonus;
+    m.maxHp = CLASSES[m.cls].hp + nextHpBonus;
+    m.hp = Math.min(m.maxHp, m.hp + Math.max(0, diff));
+    return true;
+  }
+  // Pick the best party member to receive a class-gated item; skip if overflow.
+  function grantItem(id, opts) {
+    const def = ITEMS[id]; if (!def) return false;
+    if (def.kind === 'consumable') {
+      if ((team.items[id] || 0) >= CONSUMABLE_CAP) return false;
+      team.items[id] = (team.items[id] || 0) + 1;
+      return true;
+    }
+    // Class-gated gear: auto-equip to the matching alive member (living preferred).
+    const candidates = team.members.filter(m => (!def.cls || m.cls === def.cls));
+    if (!candidates.length) return false;
+    // Prefer alive with empty slot; else alive; else any.
+    const alive = candidates.filter(m => m.hp > 0);
+    const pool = alive.length ? alive : candidates;
+    const slot = def.kind;
+    const empty = pool.filter(m => !m.equipped[slot]);
+    const m = (empty[0] || pool[0]);
+    return equipItem(m, id);
   }
 
   // ===== Persistent state ==================================================
@@ -194,17 +470,38 @@
       ring: 0, spoke: 0,
       hp: SPIDER_MAX_HP, maxHp: SPIDER_MAX_HP,
       defeated: false,
+      speed: SPIDER_SPEED,
+      attackIdx: 0,
     },
+    battle: null,     // { active, enemy, participants, pendingInput, awaitTarget }
     honeyAim: false,
     runOutcome: null,
     logLines: [],
-    sceneFade: 1,   // 0 during transition, lerps to 1
+    sceneFade: 1,
+    fx: {
+      damageNumbers: [], // {ref, text, color, t0, duration, big}
+      attacks: [],       // {from, to, color, style, t0, duration}
+    },
   };
 
+  function inBattle() { return !!(state.battle && state.battle.active); }
+
+  // ===== FX (damage numbers + attack lines) ================================
+  const memberRef = (m) => ({ kind: 'member', idx: team.members.indexOf(m) });
+  const enemyRefFor = (enemy) => ({ kind: 'enemy', enemy });
+  function spawnDamageNumber(ref, text, color, big) {
+    state.fx.damageNumbers.push({ ref, text, color, big: !!big, t0: performance.now(), duration: 950 });
+  }
+  function spawnAttackFx(from, to, color, style) {
+    state.fx.attacks.push({ from, to, color, style: style || 'line', t0: performance.now(), duration: 400 });
+  }
+
+  const actionLog = []; // {text, t0}
   function logEvent(msg) {
     state.logLines.push(msg);
-    while (state.logLines.length > 7) state.logLines.shift();
-    renderLog();
+    while (state.logLines.length > 20) state.logLines.shift();
+    actionLog.push({ text: msg, t0: performance.now() });
+    if (actionLog.length > 5) actionLog.shift();
   }
 
   function startNewRun(isFirst) {
@@ -224,7 +521,10 @@
       ring: 0, spoke: 0,
       hp: SPIDER_MAX_HP, maxHp: SPIDER_MAX_HP,
       defeated: false,
+      speed: SPIDER_SPEED,
+      attackIdx: 0,
     };
+    state.battle = null;
     state.vibrations = [];
     state.globalTurn = 0;
     state.runOutcome = null;
@@ -242,10 +542,10 @@
   }
 
   // ===== Gameplay helpers ==================================================
-  const teamAvg  = (key) => team.members.reduce((s, m) => s + m.stats[key], 0) / team.members.length;
-  const teamBest = (key) => team.members.reduce((b, m) => Math.max(b, m.stats[key]), 0);
-  const attackDamage = () =>
-    teamBest('strength') + (team.items.sword > 0 ? 4 : 0) + (team.items.frog > 0 ? 3 : 0);
+  const teamAvg      = (key) => team.members.reduce((s, m) => s + m.stats[key], 0) / team.members.length;
+  const teamBest     = (key) => team.members.reduce((b, m) => Math.max(b, m.stats[key]), 0);
+  const livingMembers = () => team.members.filter(m => m.hp > 0);
+  const teamWiped    = () => team.members.every(m => m.hp <= 0);
 
   function pushVibration(node, strength, ttl) {
     state.vibrations.push({ ring: node.ring, spoke: node.spoke, ttl, strength });
@@ -262,45 +562,111 @@
       logEvent(`The orange gem slips back into the spider's belly.`);
     }
   }
-  function checkEngagement() {
-    if (state.spider.defeated || state.runOutcome) return;
-    if (!team.inBattle && sameNode({ ring: team.ring, spoke: team.spoke }, state.spider)) {
-      team.inBattle = true;
-      logEvent(`⚔ The giant spider lunges at the team!`);
+
+  // ----- Per-member HP / targeting -----------------------------------------
+  function damageMember(member, dmg, cause) {
+    if (member.hp <= 0) return;
+    const barrierIdx = member.statusEffects.findIndex(s => s.type === 'barrier');
+    let finalDmg = dmg;
+    if (barrierIdx >= 0) {
+      finalDmg = Math.ceil(dmg / 2);
+      member.statusEffects.splice(barrierIdx, 1);
+      logEvent(`🛡 ${member.name}'s barrier softens the blow.`);
     }
+    member.hp = Math.max(0, member.hp - finalDmg);
+    logEvent(`${cause} hits ${member.name} for ${finalDmg}. (${member.hp}/${member.maxHp})`);
+    spawnDamageNumber(memberRef(member), `-${finalDmg}`, 'rgba(255, 120, 120, %A%)', true);
+    if (member.hp <= 0) logEvent(`💥 ${member.name} falls!`);
   }
-  function damageTeam(dmg, cause) {
-    team.hp = Math.max(0, team.hp - dmg);
-    if (team.hp > 0) {
-      logEvent(`${cause} hits the team for ${dmg}. (HP ${team.hp}/${team.maxHp})`);
-      renderTeamPanel();
-      return 'hit';
+  function healMember(member, amt, cause) {
+    if (member.hp <= 0) return `${cause} fails — ${member.name} is down.`;
+    const before = member.hp;
+    member.hp = Math.min(member.maxHp, member.hp + amt);
+    const gained = member.hp - before;
+    if (gained > 0) spawnDamageNumber(memberRef(member), `+${gained}`, 'rgba(130, 255, 170, %A%)', false);
+    return `✨ ${cause}: ${member.name} +${gained} HP (${member.hp}/${member.maxHp}).`;
+  }
+  function pickRandomLiving() {
+    const alive = livingMembers();
+    return alive.length ? alive[Math.floor(Math.random() * alive.length)] : null;
+  }
+  function pickHighestHp() {
+    const alive = livingMembers();
+    return alive.length ? alive.reduce((b, m) => m.hp > b.hp ? m : b, alive[0]) : null;
+  }
+
+  // ----- Enemy accessors (uniform over spider + ambush monster) ------------
+  const getEnemyHp    = (e) => e.kind === 'spider' ? state.spider.hp    : e.ref.hp;
+  const getEnemyMaxHp = (e) => e.kind === 'spider' ? state.spider.maxHp : e.ref.maxHp;
+  const setEnemyHp    = (e, hp) => { if (e.kind === 'spider') state.spider.hp = hp; else e.ref.hp = hp; };
+  const enemyName     = (e) => e.kind === 'spider' ? 'Giant Spider' : e.ref.name;
+  const enemyDefeated = (e) => e.kind === 'spider' ? state.spider.defeated : e.ref.defeated;
+
+  function damageEnemy(enemy, dmg, cause) {
+    const hp = Math.max(0, getEnemyHp(enemy) - dmg);
+    setEnemyHp(enemy, hp);
+    let line = `${cause} hits ${enemyName(enemy)} for ${dmg}. (${hp}/${getEnemyMaxHp(enemy)})`;
+    spawnDamageNumber(enemyRefFor(enemy), `-${dmg}`, 'rgba(255, 210, 100, %A%)', true);
+    if (hp <= 0) {
+      if (enemy.kind === 'spider') {
+        state.spider.defeated = true;
+        state.totalGold += 50;
+        line += ` 💥 The giant spider collapses! (+50g)`;
+        // Boss drops: one T3 weapon per class, guaranteed.
+        const drop = rollSpiderDrop();
+        state.totalGold += drop.gold;
+        const picked = [];
+        for (const id of drop.ids) if (grantItem(id)) picked.push(ITEMS[id].name);
+        if (picked.length) line += ` Loot: ${picked.join(', ')} (+${drop.gold}g)`;
+      } else {
+        enemy.ref.defeated = true;
+        state.totalGold += enemy.ref.loot;
+        line += ` 💀 ${enemy.ref.name} falls! (+${enemy.ref.loot}g)`;
+        const drop = rollMonsterDrop(enemy);
+        state.totalGold += drop.gold;
+        if (drop.id && grantItem(drop.id)) {
+          const rarity = drop.bucket === 'rare' ? '★★★' : drop.bucket === 'uncommon' ? '★★' : '★';
+          line += ` Drop: ${rarity} ${ITEMS[drop.id].name} (+${drop.gold}g)`;
+        } else if (drop.gold) {
+          line += ` (+${drop.gold}g bonus)`;
+        }
+      }
     }
+    return line;
+  }
+  function damageAllEnemies(dmg, cause) {
+    if (!state.battle) return '';
+    const lines = [];
+    for (const p of state.battle.participants) {
+      if (p.kind !== 'enemy' || enemyDefeated(p.enemy)) continue;
+      lines.push(damageEnemy(p.enemy, dmg, cause));
+    }
+    return lines.join('\n');
+  }
+  function anyEnemyAlive() {
+    return !!state.battle && state.battle.participants.some(p => p.kind === 'enemy' && !enemyDefeated(p.enemy));
+  }
+  function spiderEngagedInBattle() {
+    return !!state.battle && state.battle.participants.some(p => p.kind === 'enemy' && p.enemy.kind === 'spider');
+  }
+
+  function handleTeamWipe() {
     if (team.items.snail > 0) {
       team.items.snail--;
-      team.hp = 6;
-      team.inBattle = false;
+      for (const m of team.members) m.hp = Math.max(m.hp, Math.ceil(m.maxHp / 3));
       dropGemIfCarrying();
       const bs = BASE_SPOKES[Math.floor(Math.random() * BASE_SPOKES.length)];
       team.ring = RINGS; team.spoke = bs;
-      logEvent(`🐌 Snail drags the team to base (HP 6).`);
-      renderTeamPanel();
-      return 'snail';
+      endBattle('snail');
+      logEvent(`🐌 Snail drags the team to base (revived, ~${Math.ceil(team.members[0].maxHp/3)} HP each).`);
+      return true;
     }
-    team.inBattle = false;
-    team.hp = 0;
     dropGemIfCarrying();
     logEvent(`🕸 The team is cocooned!`);
     endRun(false);
-    return 'down';
+    return false;
   }
-  function defeatSpider() {
-    state.spider.defeated = true;
-    state.spider.hp = 0;
-    state.totalGold += 50;
-    team.inBattle = false;
-    logEvent(`💥 The giant spider collapses! (+50g) The hub is yours.`);
-  }
+
   function tryPickupTreasure() {
     const nd = currentND();
     if (!nd || nd.type !== 'treasure' || nd.taken) return;
@@ -327,16 +693,9 @@
       COCOONS.length = 0;
     }
   }
-  function checkEscape() {
-    if (state.runOutcome) return;
-    if (team.carrying === 'main' && team.ring === RINGS && BASE_SPOKES.includes(team.spoke)) {
-      state.totalGold += 100;
-      logEvent(`🏆 The team escapes with the gem! (+100g)`);
-      endRun(true);
-    }
-  }
   function endRun(won) {
     state.runOutcome = won ? 'won' : 'lost';
+    state.battle = null;
     updateHUD();
     showBanner(won);
     setTimeout(() => {
@@ -345,41 +704,232 @@
     }, 2400);
   }
 
-  // ===== Actions ===========================================================
+  // ===== Battle engine (ATB) ===============================================
+  function startBattle(enemy) {
+    const participants = [];
+    for (let i = 0; i < team.members.length; i++) {
+      const m = team.members[i];
+      if (m.hp <= 0) continue;
+      participants.push({ kind: 'member', idx: i, speed: m.speed, gauge: 0 });
+    }
+    const speed = enemy.kind === 'spider' ? SPIDER_SPEED : MONSTER_SPEED;
+    participants.push({ kind: 'enemy', enemy, speed, gauge: 0 });
+    state.battle = { active: true, participants, pendingInput: null, awaitTarget: null };
+    logEvent(`⚔ ${enemyName(enemy)} engaged!`);
+    renderTeamPanel(); updateHUD();
+    advanceBattle();
+  }
+
+  function joinSpiderToBattle() {
+    if (!state.battle || !state.battle.active) return;
+    if (spiderEngagedInBattle()) return;
+    state.battle.participants.push({ kind: 'enemy', enemy: { kind: 'spider' }, speed: SPIDER_SPEED, gauge: 0 });
+    logEvent(`🕷 The giant spider arrives — she joins the fight!`);
+  }
+
+  function removeDeadFromBattle() {
+    if (!state.battle) return;
+    state.battle.participants = state.battle.participants.filter(p => {
+      if (p.kind === 'member') return team.members[p.idx].hp > 0;
+      if (p.kind === 'enemy')  return !enemyDefeated(p.enemy);
+      return true;
+    });
+  }
+
+  function endBattle(/*reason*/) {
+    state.battle = null;
+    renderTeamPanel(); updateHUD(); updateActionBar();
+  }
+
+  function advanceBattle() {
+    if (!state.battle || !state.battle.active) return;
+    removeDeadFromBattle();
+    if (teamWiped()) { handleTeamWipe(); return; }
+    if (!anyEnemyAlive()) { logEvent(`✅ Battle won.`); endBattle('won'); return; }
+
+    const ps = state.battle.participants;
+    let bestP = null, bestTime = Infinity;
+    for (const p of ps) {
+      const t = p.gauge >= ATB_THRESHOLD ? 0 : (ATB_THRESHOLD - p.gauge) / p.speed;
+      if (t < bestTime || (t === bestTime && bestP && p.speed > bestP.speed)) {
+        bestTime = t; bestP = p;
+      }
+    }
+    if (!bestP) { endBattle('dry'); return; }
+    if (bestTime > 0) for (const p of ps) p.gauge += p.speed * bestTime;
+
+    if (bestP.kind === 'member') {
+      // Tick this member's cooldowns at the start of their turn
+      const m = team.members[bestP.idx];
+      for (const k of Object.keys(m.cooldowns)) {
+        if (m.cooldowns[k] > 0) m.cooldowns[k]--;
+        if (m.cooldowns[k] <= 0) delete m.cooldowns[k];
+      }
+      state.battle.pendingInput = bestP;
+      state.battle.awaitTarget = null;
+      renderTeamPanel(); updateHUD(); updateActionBar();
+    } else {
+      state.battle.pendingInput = null;
+      updateActionBar();
+      setTimeout(() => enemyAct(bestP), 450);
+    }
+  }
+
+  function consumeGauge(actor) {
+    actor.gauge -= ATB_THRESHOLD;
+    if (actor.gauge < 0) actor.gauge = 0;
+  }
+
+  function afterBattleAction(actor) {
+    consumeGauge(actor);
+    advanceGlobalTurn({ duringBattle: true });
+    if (!state.battle || !state.battle.active) return;
+    advanceBattle();
+  }
+
+  function enemyAct(actor) {
+    if (!state.battle || !state.battle.active) return;
+    const e = actor.enemy;
+    if (enemyDefeated(e)) { afterBattleAction(actor); return; }
+    if (e.kind === 'spider') {
+      const sk = SPIDER_SKILLS[state.spider.attackIdx % SPIDER_SKILLS.length];
+      state.spider.attackIdx++;
+      logEvent(`🕷 Spider uses ${sk.name}!`);
+      applySpiderSkill(sk);
+    } else {
+      const target = pickRandomLiving();
+      if (target) {
+        spawnAttackFx(enemyRefFor(e), memberRef(target), 'rgba(255, 110, 100, %A%)', 'line');
+        damageMember(target, e.ref.dmg, `🐾 ${e.ref.name}`);
+      }
+    }
+    renderTeamPanel(); updateHUD();
+    if (teamWiped()) { handleTeamWipe(); return; }
+    afterBattleAction(actor);
+  }
+
+  function applySpiderSkill(sk) {
+    const spiderFrom = enemyRefFor({ kind: 'spider' });
+    if (sk.target === 'all') {
+      spawnAttackFx(spiderFrom, null, 'rgba(255, 80, 80, %A%)', 'aoe');
+      for (const m of team.members) {
+        if (m.hp > 0) {
+          spawnAttackFx(spiderFrom, memberRef(m), 'rgba(255, 100, 100, %A%)', 'line');
+          damageMember(m, sk.dmg, `🕷 ${sk.name}`);
+        }
+      }
+    } else if (sk.target === 'highestHp') {
+      const t = pickHighestHp();
+      if (t) {
+        spawnAttackFx(spiderFrom, memberRef(t), 'rgba(200, 80, 220, %A%)', 'line');
+        damageMember(t, sk.dmg, `🕷 ${sk.name}`);
+      }
+    } else {
+      const t = pickRandomLiving();
+      if (t) {
+        spawnAttackFx(spiderFrom, memberRef(t), 'rgba(255, 80, 80, %A%)', 'line');
+        damageMember(t, sk.dmg, `🕷 ${sk.name}`);
+      }
+    }
+  }
+
+  // ===== Player actions ====================================================
+  function performSkill(skillId, targetRef) {
+    if (!state.battle || !state.battle.pendingInput) return;
+    const actor = state.battle.pendingInput;
+    if (actor.kind !== 'member') return;
+    const member = team.members[actor.idx];
+    const skill = SKILLS[skillId];
+    if (!skill) return;
+    if ((member.cooldowns[skillId] || 0) > 0) return;
+
+    let target = null;
+    if (skill.target === 'enemy') {
+      if (targetRef && targetRef.kind === 'enemy') target = targetRef.enemy;
+      else {
+        const p = state.battle.participants.find(pp => pp.kind === 'enemy' && !enemyDefeated(pp.enemy));
+        target = p ? p.enemy : null;
+      }
+      if (!target) return;
+    } else if (skill.target === 'ally') {
+      target = targetRef || member;
+      if (!target || target.hp <= 0) return;
+    } else if (skill.target === 'allEnemies') {
+      target = null;
+    }
+
+    const lines = skill.execute(member, target);
+    if (lines) for (const part of String(lines).split('\n')) if (part) logEvent(part);
+    const cdMod = skillParam(member, `${skillId}_cd`) || 0;
+    const cd = Math.max(1, skill.cooldown + cdMod);
+    if (skill.cooldown > 0) member.cooldowns[skillId] = cd + 1;
+
+    renderTeamPanel(); updateHUD();
+    state.battle.pendingInput = null;
+    state.battle.awaitTarget = null;
+    if (!anyEnemyAlive()) { logEvent(`✅ Battle won.`); endBattle('won'); afterBattleAction(actor); return; }
+    afterBattleAction(actor);
+  }
+
+  function performRun() {
+    if (!state.battle || !state.battle.active) return;
+    const actor = state.battle.pendingInput;
+    if (!actor || actor.kind !== 'member') return;
+    state.battle.pendingInput = null;
+    state.battle.awaitTarget = null;
+    const success = Math.random() < RUN_SUCCESS;
+    if (success) {
+      const adj = adjacentNodes({ ring: team.ring, spoke: team.spoke });
+      const pick = adj[Math.floor(Math.random() * adj.length)];
+      team.ring = pick.ring; team.spoke = pick.spoke;
+      state.sceneFade = 0;
+      logEvent(`🏃 Run succeeded — team scrambles to a nearby strand.`);
+      endBattle('fled');
+      advanceGlobalTurn({ duringBattle: false });
+      return;
+    }
+    logEvent(`🏃 Run failed — the enemy surges in for a free hit!`);
+    consumeGauge(actor);
+    const enemyP = state.battle.participants.find(p => p.kind === 'enemy' && !enemyDefeated(p.enemy));
+    if (enemyP) {
+      const e = enemyP.enemy;
+      if (e.kind === 'spider') {
+        const sk = SPIDER_SKILLS[state.spider.attackIdx % SPIDER_SKILLS.length];
+        state.spider.attackIdx++;
+        logEvent(`🕷 Spider uses ${sk.name}!`);
+        applySpiderSkill(sk);
+      } else {
+        const t = pickRandomLiving();
+        if (t) {
+          spawnAttackFx(enemyRefFor(e), memberRef(t), 'rgba(255, 110, 100, %A%)', 'line');
+          damageMember(t, e.ref.dmg, `🐾 ${e.ref.name}`);
+        }
+      }
+      renderTeamPanel(); updateHUD();
+      if (teamWiped()) { handleTeamWipe(); return; }
+    }
+    advanceGlobalTurn({ duringBattle: true });
+    if (state.battle && state.battle.active) advanceBattle();
+  }
+
   function performMove(target) {
-    if (state.runOutcome) return;
+    if (state.runOutcome || inBattle()) return;
     if (!isAdjacent({ ring: team.ring, spoke: team.spoke }, target)) return;
-    // Flee from a monster? It gets a parting hit on failed AGI check
+    // Overworld flee past an ambush (no Fight yet): agility check, parting shot on fail
     const nd = currentND();
     if (nd && nd.type === 'monster' && !nd.defeated) {
       const roll = Math.random() * 12;
       const success = roll < (teamAvg('agility') + (team.items.shoes > 0 ? 3 : 0));
       if (!success) {
-        const res = damageTeam(nd.dmg, `🐾 The ${nd.name}`);
-        if (res === 'down') return;
-        if (res === 'snail') { advanceTurn(); return; }
+        const t = pickRandomLiving();
+        if (t) damageMember(t, nd.dmg, `🐾 The ${nd.name}`);
+        if (teamWiped()) { handleTeamWipe(); return; }
         logEvent(`🏃 Breaking away from the ${nd.name}...`);
       } else {
         logEvent(`🏃 Slipped past the ${nd.name}.`);
       }
     }
-    if (team.inBattle) {
-      // Flee from spider
-      if (sameNode(target, state.spider)) return;
-      const roll = Math.random() * 12;
-      const success = roll < (teamAvg('agility') + (team.items.shoes > 0 ? 3 : 0));
-      if (!success) {
-        const res = damageTeam(SPIDER_DMG, '🕷 The spider');
-        if (res === 'down') return;
-        if (res === 'snail') { advanceTurn(); return; }
-        logEvent(`🏃 The team wrenches free, bleeding.`);
-      } else {
-        logEvent(`🏃 The team breaks away from the spider!`);
-      }
-      team.inBattle = false;
-    }
     team.ring = target.ring; team.spoke = target.spoke;
-    // AGI vibration check
     const shoesBonus = team.items.shoes > 0 ? 3 : 0;
     const silent = Math.random() * 12 < (teamAvg('agility') + shoesBonus - 2);
     if (!silent) {
@@ -387,76 +937,64 @@
       pushVibration(target, 1, ttl);
     }
     state.sceneFade = 0;
-    afterMove();
+    tryPickupTreasure();
+    hubInteractions();
+    if (state.runOutcome) return;
+    advanceGlobalTurn({ duringBattle: false });
   }
 
   function performWait() {
-    if (state.runOutcome) return;
+    if (state.runOutcome || inBattle()) return;
     logEvent(`… The team holds still, listening.`);
-    advanceTurn();
-  }
-
-  function performAttack() {
-    if (state.runOutcome) return;
-    if (!team.inBattle || state.spider.defeated) return;
-    const dmg = attackDamage();
-    state.spider.hp = Math.max(0, state.spider.hp - dmg);
-    logEvent(`⚔ Team strikes for ${dmg}! (spider ${state.spider.hp}/${state.spider.maxHp})`);
-    if (state.spider.hp <= 0) defeatSpider();
-    renderTeamPanel(); updateHUD();
-    advanceTurn();
+    advanceGlobalTurn({ duringBattle: false });
   }
 
   function performFight() {
-    if (state.runOutcome) return;
+    if (state.runOutcome || inBattle()) return;
     const nd = currentND();
     if (!nd || nd.type !== 'monster' || nd.defeated) return;
-    const dmg = attackDamage();
-    nd.hp = Math.max(0, nd.hp - dmg);
-    logEvent(`⚔ Team strikes ${nd.name} for ${dmg}! (${nd.hp}/${nd.maxHp})`);
-    if (nd.hp <= 0) {
-      nd.defeated = true;
-      state.totalGold += nd.loot;
-      logEvent(`💀 ${nd.name} falls! (+${nd.loot}g)`);
-    } else {
-      const res = damageTeam(nd.dmg, `🐾 The ${nd.name}`);
-      if (res === 'down') return;
-    }
-    updateHUD(); renderTeamPanel();
-    advanceTurn();
+    startBattle({ kind: 'monster', ref: nd });
   }
 
   function performBuy(itemKey) {
-    if (state.runOutcome) return;
+    if (state.runOutcome || inBattle()) return;
     const nd = currentND();
     if (!nd || nd.type !== 'shop') return;
-    const price = PRICES[itemKey];
+    const def = ITEMS[itemKey];
+    if (!def) return;
+    const price = def.price;
     if (!nd.stock[itemKey] || nd.stock[itemKey] <= 0) return;
-    if (state.totalGold < price) { logEvent(`Not enough gold for ${ITEM_GLYPH[itemKey]}.`); return; }
+    if (state.totalGold < price) { logEvent(`Not enough gold for ${def.glyph}.`); return; }
+    if (!grantItem(itemKey)) {
+      logEvent(`Can't equip ${def.name} (no valid member or stat cap reached).`);
+      return;
+    }
     state.totalGold -= price;
     nd.stock[itemKey]--;
-    team.items[itemKey]++;
-    logEvent(`🛒 Bought ${ITEM_GLYPH[itemKey]} (−${price}g).`);
+    logEvent(`🛒 Bought ${def.glyph} ${def.name} (−${price}g).`);
     renderTeamPanel(); updateHUD(); updateActionBar();
   }
 
   function performRest() {
-    if (state.runOutcome) return;
+    if (state.runOutcome || inBattle()) return;
     const nd = currentND();
     const allowed = nd && (nd.type === 'village' || nd.type === 'base');
     if (!allowed) return;
-    const healed = team.maxHp - team.hp;
-    team.hp = team.maxHp;
+    let totalHealed = 0;
+    for (const m of team.members) {
+      const before = m.hp;
+      m.hp = m.maxHp;
+      totalHealed += m.hp - before;
+    }
     if (nd.type === 'village') nd.rested = true;
-    logEvent(`🔥 Rested${healed ? ` (+${healed} HP)` : ''}.`);
-    // Resting creates a vibration (restful noise)
+    logEvent(`🔥 Rested${totalHealed ? ` (+${totalHealed} HP total)` : ''}.`);
     pushVibration({ ring: team.ring, spoke: team.spoke }, 1, VIBRATION_TTL);
     renderTeamPanel();
-    advanceTurn();
+    advanceGlobalTurn({ duringBattle: false });
   }
 
   function performEscape() {
-    if (state.runOutcome) return;
+    if (state.runOutcome || inBattle()) return;
     if (team.carrying !== 'main') return;
     if (!(team.ring === RINGS && BASE_SPOKES.includes(team.spoke))) return;
     state.totalGold += 100;
@@ -467,42 +1005,48 @@
   function performHoney(target) {
     if (state.runOutcome) return;
     if (team.items.honey <= 0) return;
+    const actor = inBattle() ? state.battle.pendingInput : null;
+    if (inBattle() && (!actor || actor.kind !== 'member')) return;
     team.items.honey--;
     pushVibration(target, HONEY_STRENGTH, HONEY_TTL);
-    if (team.inBattle && !state.spider.defeated) {
-      team.inBattle = false;
-      logEvent(`🦋 Honey draws the spider away — the team slips free.`);
+    if (inBattle() && spiderEngagedInBattle() && !state.spider.defeated) {
+      state.battle.participants = state.battle.participants.filter(p => !(p.kind === 'enemy' && p.enemy.kind === 'spider'));
+      logEvent(`🦋 Honey draws the spider away — she retreats.`);
     } else {
       logEvent(`🦋 Honey hurled — the spider will chase.`);
     }
     state.honeyAim = false;
     updateAimBar();
     renderTeamPanel();
-    advanceTurn();
-  }
-
-  function afterMove() {
-    checkEngagement();
-    if (state.runOutcome) return;
-    tryPickupTreasure();
-    hubInteractions();
-    // Monsters: on arrival, nothing auto — player chooses Fight
-    // Escape at base: only on button press (allows Rest first if needed)
-    if (team.carrying === 'main' && team.ring === RINGS && BASE_SPOKES.includes(team.spoke)) {
-      // Auto-escape if not intending otherwise? Let player press button.
-      // Do nothing; they can press Escape.
+    if (actor) {
+      consumeGauge(actor);
+      advanceGlobalTurn({ duringBattle: true });
+      if (inBattle()) {
+        if (!anyEnemyAlive()) { endBattle('honey'); return; }
+        advanceBattle();
+      }
+    } else {
+      advanceGlobalTurn({ duringBattle: false });
     }
-    advanceTurn();
   }
 
-  function advanceTurn() {
+  // ===== Turn advancement (global + spider overworld) =======================
+  function advanceGlobalTurn(/*opts*/) {
     state.globalTurn++;
     decayVibrations();
-    if (!state.spider.defeated && state.globalTurn % SPIDER_EVERY === 0) {
-      doSpiderTurn(finalizeTurn);
-      return;
+    const spiderInBattle = spiderEngagedInBattle();
+    if (!state.spider.defeated && !spiderInBattle && state.globalTurn % SPIDER_EVERY === 0) {
+      doSpiderOverworldMove();
     }
-    finalizeTurn();
+    checkEngagement();
+    if (!inBattle()) finalizeTurn();
+  }
+
+  function checkEngagement() {
+    if (state.spider.defeated || state.runOutcome) return;
+    if (!sameNode({ ring: team.ring, spoke: team.spoke }, state.spider)) return;
+    if (inBattle()) joinSpiderToBattle();
+    else startBattle({ kind: 'spider' });
   }
 
   function finalizeTurn() {
@@ -511,15 +1055,8 @@
     updateActionBar();
   }
 
-  function doSpiderTurn(done) {
-    if (state.spider.defeated) { done(); return; }
-    if (team.inBattle) {
-      damageTeam(SPIDER_DMG, '🕷 The spider');
-      updateHUD();
-      done();
-      return;
-    }
-    if (state.vibrations.length === 0) { done(); return; }
+  function doSpiderOverworldMove() {
+    if (state.vibrations.length === 0) return;
     const dFromSp = bfsFrom(state.spider);
     let target = null, bestScore = -Infinity;
     for (const v of state.vibrations) {
@@ -528,19 +1065,17 @@
       const score = v.strength * 2 - d;
       if (score > bestScore) { bestScore = score; target = v; }
     }
-    if (!target || dFromSp.get(nodeKey(target)) === 0) { done(); return; }
+    if (!target || dFromSp.get(nodeKey(target)) === 0) return;
     const dFromTgt = bfsFrom(target);
     let bestAdj = null, bestD = Infinity;
     for (const a of adjacentNodes(state.spider)) {
       const d = dFromTgt.get(nodeKey(a));
       if (d !== undefined && d < bestD) { bestD = d; bestAdj = a; }
     }
-    if (!bestAdj) { done(); return; }
+    if (!bestAdj) return;
     state.spider.ring = bestAdj.ring;
     state.spider.spoke = bestAdj.spoke;
     logEvent(`🕷 The spider lurches ${bestAdj.ring === 0 ? 'home to the hub' : 'along the silk'}.`);
-    checkEngagement();
-    done();
   }
 
   // ===== Scene rendering (left) ============================================
@@ -548,6 +1083,67 @@
   const stars = [];
   for (let i = 0; i < 120; i++) {
     stars.push({ x: Math.random(), y: Math.random() * 0.65, p: Math.random() * Math.PI * 2, s: 0.4 + Math.random() * 1.1 });
+  }
+
+  // ===== Art assets ========================================================
+  // Painted backdrops + portraits generated via Stability AI. Each image is
+  // preloaded; scenes fall back to primitive gradients until the image is ready.
+  function loadImg(src) {
+    const img = new Image();
+    img.src = src;
+    return img;
+  }
+  const ART = {
+    hub:      loadImg('art/scene_hub.png'),
+    base:     loadImg('art/scene_base.png'),
+    village:  loadImg('art/scene_village.png'),
+    shop:     loadImg('art/scene_base.png'),
+    monster:  loadImg('art/scene_monster.png'),
+    treasure: loadImg('art/scene_treasure.png'),
+    empty:    loadImg('art/scene_empty.png'),
+    fighter:  loadImg('art/portrait_fighter.png'),
+    magician: loadImg('art/portrait_magician.png'),
+    healer:   loadImg('art/portrait_healer.png'),
+    spider:   loadImg('art/portrait_spider.png'),
+    cocooned: loadImg('art/banner_cocooned.png'),
+  };
+  // Cover-fit a loaded image to the left canvas above groundY. Returns true on draw.
+  function paintBg(img, groundY) {
+    if (!img || !img.complete || !img.naturalWidth) return false;
+    const w = canvas.clientWidth, h = groundY != null ? groundY : canvas.clientHeight;
+    const ir = img.naturalWidth / img.naturalHeight;
+    const cr = w / h;
+    let dw, dh, dx, dy;
+    if (ir > cr) { dh = h; dw = h * ir; dx = (w - dw) / 2; dy = 0; }
+    else         { dw = w; dh = w / ir; dx = 0;            dy = (h - dh) / 2; }
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return true;
+  }
+
+  // Full-body character/monster sprites. PNGs are already alpha-masked (rembg
+  // via Python), so we just preload and draw.
+  const SPRITES = { fighter: null, magician: null, healer: null, spider: null, bigspider: null };
+  function initSprite(key, src) {
+    const img = loadImg(src);
+    const ready = () => { if (img.naturalWidth) SPRITES[key] = img; };
+    if (img.complete) ready();
+    else img.addEventListener('load', ready);
+  }
+  initSprite('fighter',   'art/sprite_fighter.png');
+  initSprite('magician',  'art/sprite_magician.png');
+  initSprite('healer',    'art/sprite_healer.png');
+  initSprite('spider',    'art/sprite_spider.png');
+  initSprite('bigspider', 'art/sprite_bigspider.png');
+
+  // Draw a sprite with its feet at (cx, footY), at a target height in px.
+  function drawSprite(sprite, cx, footY, targetH) {
+    if (!sprite) return false;
+    const iw = sprite.naturalWidth || sprite.width;
+    const ih = sprite.naturalHeight || sprite.height;
+    if (!iw || !ih) return false;
+    const h = targetH, w = targetH * (iw / ih);
+    ctx.drawImage(sprite, cx - w / 2, footY - h, w, h);
+    return true;
   }
 
   function drawFigure(cx, footY, color, phase, scale) {
@@ -639,12 +1235,14 @@
   function drawSceneHub() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const groundY = h - 140;
-    // Cave walls (radial gradient)
-    const bg = ctx.createRadialGradient(w * 0.5, h * 0.4, 40, w * 0.5, h * 0.4, Math.max(w, h));
-    bg.addColorStop(0, 'rgba(80, 12, 24, 0.95)');
-    bg.addColorStop(0.5, 'rgba(40, 8, 18, 0.95)');
-    bg.addColorStop(1, 'rgba(10, 3, 8, 1)');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+    if (!paintBg(ART.hub, h)) {
+      // Cave walls (radial gradient)
+      const bg = ctx.createRadialGradient(w * 0.5, h * 0.4, 40, w * 0.5, h * 0.4, Math.max(w, h));
+      bg.addColorStop(0, 'rgba(80, 12, 24, 0.95)');
+      bg.addColorStop(0.5, 'rgba(40, 8, 18, 0.95)');
+      bg.addColorStop(1, 'rgba(10, 3, 8, 1)');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+    }
     // Ceiling silk
     ctx.strokeStyle = 'rgba(180, 60, 70, 0.45)';
     ctx.lineWidth = 1.5;
@@ -715,12 +1313,14 @@
   function drawSceneBase() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const groundY = h - 140;
-    // Sky
-    const sky = ctx.createLinearGradient(0, 0, 0, groundY);
-    sky.addColorStop(0, 'rgba(14, 22, 40, 1)');
-    sky.addColorStop(1, 'rgba(40, 48, 60, 0.9)');
-    ctx.fillStyle = sky; ctx.fillRect(0, 0, w, groundY);
-    drawStarfield(1);
+    if (!paintBg(ART.base, groundY)) {
+      // Sky
+      const sky = ctx.createLinearGradient(0, 0, 0, groundY);
+      sky.addColorStop(0, 'rgba(14, 22, 40, 1)');
+      sky.addColorStop(1, 'rgba(40, 48, 60, 0.9)');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, w, groundY);
+      drawStarfield(1);
+    }
     // Distant tree silhouettes
     ctx.fillStyle = 'rgba(12, 28, 18, 0.9)';
     for (let i = 0; i < 14; i++) {
@@ -790,12 +1390,14 @@
   function drawSceneVillage() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const groundY = h - 140;
-    // Sky (twilight purple)
-    const sky = ctx.createLinearGradient(0, 0, 0, groundY);
-    sky.addColorStop(0, 'rgba(34, 22, 46, 1)');
-    sky.addColorStop(1, 'rgba(55, 30, 55, 0.95)');
-    ctx.fillStyle = sky; ctx.fillRect(0, 0, w, groundY);
-    drawBackdropSilk();
+    if (!paintBg(ART.village, groundY)) {
+      // Sky (twilight purple)
+      const sky = ctx.createLinearGradient(0, 0, 0, groundY);
+      sky.addColorStop(0, 'rgba(34, 22, 46, 1)');
+      sky.addColorStop(1, 'rgba(55, 30, 55, 0.95)');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, w, groundY);
+      drawBackdropSilk();
+    }
     // Ground
     drawGround(groundY, 'rgba(46, 32, 40, 0.95)', 'rgba(14, 8, 16, 1)');
     // Silk huts (rounded tents)
@@ -863,11 +1465,13 @@
   function drawSceneShop() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const groundY = h - 140;
-    // Warm shop backdrop
-    const bg = ctx.createLinearGradient(0, 0, 0, groundY);
-    bg.addColorStop(0, 'rgba(60, 40, 35, 1)');
-    bg.addColorStop(1, 'rgba(40, 22, 22, 0.95)');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, w, groundY);
+    if (!paintBg(ART.shop, groundY)) {
+      // Warm shop backdrop
+      const bg = ctx.createLinearGradient(0, 0, 0, groundY);
+      bg.addColorStop(0, 'rgba(60, 40, 35, 1)');
+      bg.addColorStop(1, 'rgba(40, 22, 22, 0.95)');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, groundY);
+    }
     // Shelves behind counter
     ctx.fillStyle = 'rgba(28, 18, 16, 0.95)';
     const shelfX = w * 0.5 - 140, shelfY = groundY - 240;
@@ -904,13 +1508,15 @@
   function drawSceneMonster() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const groundY = h - 140;
-    // Ominous backdrop
-    const bg = ctx.createRadialGradient(w * 0.7, h * 0.35, 20, w * 0.5, h * 0.5, Math.max(w, h));
-    bg.addColorStop(0, 'rgba(70, 20, 30, 0.95)');
-    bg.addColorStop(0.5, 'rgba(30, 10, 20, 0.98)');
-    bg.addColorStop(1, 'rgba(6, 2, 8, 1)');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, w, groundY);
-    drawBackdropSilk();
+    if (!paintBg(ART.monster, groundY)) {
+      // Ominous backdrop
+      const bg = ctx.createRadialGradient(w * 0.7, h * 0.35, 20, w * 0.5, h * 0.5, Math.max(w, h));
+      bg.addColorStop(0, 'rgba(70, 20, 30, 0.95)');
+      bg.addColorStop(0.5, 'rgba(30, 10, 20, 0.98)');
+      bg.addColorStop(1, 'rgba(6, 2, 8, 1)');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, groundY);
+      drawBackdropSilk();
+    }
     // Ground
     drawGround(groundY, 'rgba(24, 14, 18, 0.95)', 'rgba(4, 2, 4, 1)');
     // Jagged thorn silhouettes in the back
@@ -948,8 +1554,23 @@
     // Shadow under
     ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
     ctx.beginPath();
-    ctx.ellipse(cx, footY + 4, 34, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + sway, footY + 4, 60, 10, 0, 0, Math.PI * 2);
     ctx.fill();
+    // Real monster art takes priority over the procedural variant silhouettes.
+    if (drawSprite(SPRITES.spider, cx + sway, footY, 220)) {
+      // Draw HP bar and skip the legacy variant shapes.
+      const barW = 80, barY = footY - 220 - 10;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillRect(cx - barW/2, barY, barW, 4);
+      ctx.fillStyle = 'rgba(220, 70, 70, 0.9)';
+      ctx.fillRect(cx - barW/2, barY, barW * hpPct, 4);
+      ctx.font = '10px -apple-system, system-ui';
+      ctx.fillStyle = 'rgba(255, 220, 220, 0.9)';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${nd.name}  ${nd.hp}/${nd.maxHp}`, cx, barY - 4);
+      ctx.textAlign = 'start';
+      return;
+    }
     if (variant === 0) {
       // Silken drake — long body with leg-horns
       ctx.fillStyle = 'rgba(80, 20, 30, 0.98)';
@@ -1077,11 +1698,13 @@
   function drawSceneTreasure() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const groundY = h - 140;
-    const bg = ctx.createLinearGradient(0, 0, 0, groundY);
-    bg.addColorStop(0, 'rgba(24, 22, 36, 1)');
-    bg.addColorStop(1, 'rgba(40, 30, 30, 0.95)');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, w, groundY);
-    drawBackdropSilk();
+    if (!paintBg(ART.treasure, groundY)) {
+      const bg = ctx.createLinearGradient(0, 0, 0, groundY);
+      bg.addColorStop(0, 'rgba(24, 22, 36, 1)');
+      bg.addColorStop(1, 'rgba(40, 30, 30, 0.95)');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, groundY);
+      drawBackdropSilk();
+    }
     drawGround(groundY, 'rgba(30, 24, 30, 0.95)', 'rgba(6, 4, 8, 1)');
     const nd = currentND();
     if (nd && nd.type === 'treasure' && !nd.taken) {
@@ -1116,11 +1739,13 @@
   function drawSceneEmpty() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const groundY = h - 140;
-    const bg = ctx.createLinearGradient(0, 0, 0, groundY);
-    bg.addColorStop(0, 'rgba(14, 16, 26, 1)');
-    bg.addColorStop(1, 'rgba(20, 22, 32, 0.95)');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, w, groundY);
-    drawBackdropSilk();
+    if (!paintBg(ART.empty, groundY)) {
+      const bg = ctx.createLinearGradient(0, 0, 0, groundY);
+      bg.addColorStop(0, 'rgba(14, 16, 26, 1)');
+      bg.addColorStop(1, 'rgba(20, 22, 32, 0.95)');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, groundY);
+      drawBackdropSilk();
+    }
     drawGround(groundY, 'rgba(26, 26, 36, 0.95)', 'rgba(6, 6, 10, 1)');
     // A single long silk strand
     ctx.strokeStyle = 'rgba(220, 230, 255, 0.28)';
@@ -1149,43 +1774,46 @@
     const groundY = h - 140;
     const cx = w * 0.72, footY = groundY - 10;
     const t = performance.now() / 1000;
-    const R = 28;
-    // Legs
-    ctx.strokeStyle = 'rgba(30, 6, 10, 0.95)'; ctx.lineWidth = 3;
-    for (let i = 0; i < 8; i++) {
-      const side = i < 4 ? -1 : 1;
-      const idx = i % 4;
-      const upDown = idx < 2 ? -1 : 1;
-      const wobble = Math.sin(t * 2.4 + i) * 0.25;
-      const spread = 0.4 + idx * 0.18;
-      const baseAng = Math.PI / 2 * upDown + side * spread + wobble * 0.25;
-      const jointR = R + 6;
-      const tipR   = R + 28;
+    const bob = Math.sin(t * 1.2) * 2;
+    // Big spider = 4× character height (192 * 4 = 768).
+    if (!drawSprite(SPRITES.bigspider, cx, footY + bob, 768)) {
+      // Fallback: procedural spider if sprite not yet keyed
+      const R = 28;
+      ctx.strokeStyle = 'rgba(30, 6, 10, 0.95)'; ctx.lineWidth = 3;
+      for (let i = 0; i < 8; i++) {
+        const side = i < 4 ? -1 : 1;
+        const idx = i % 4;
+        const upDown = idx < 2 ? -1 : 1;
+        const wobble = Math.sin(t * 2.4 + i) * 0.25;
+        const spread = 0.4 + idx * 0.18;
+        const baseAng = Math.PI / 2 * upDown + side * spread + wobble * 0.25;
+        const jointR = R + 6;
+        const tipR   = R + 28;
+        const bodyY = footY - R - 6;
+        const jointX = cx + Math.cos(baseAng) * jointR * side;
+        const jointY = bodyY + Math.sin(baseAng) * jointR;
+        const tipX   = cx + Math.cos(baseAng + wobble) * tipR * side;
+        const tipY   = bodyY + Math.sin(baseAng + wobble) * tipR + (upDown > 0 ? 10 : -4);
+        ctx.beginPath();
+        ctx.moveTo(cx + side * 6, bodyY);
+        ctx.lineTo(jointX, jointY);
+        ctx.lineTo(tipX, tipY);
+        ctx.stroke();
+      }
       const bodyY = footY - R - 6;
-      const jointX = cx + Math.cos(baseAng) * jointR * side;
-      const jointY = bodyY + Math.sin(baseAng) * jointR;
-      const tipX   = cx + Math.cos(baseAng + wobble) * tipR * side;
-      const tipY   = bodyY + Math.sin(baseAng + wobble) * tipR + (upDown > 0 ? 10 : -4);
       ctx.beginPath();
-      ctx.moveTo(cx + side * 6, bodyY);
-      ctx.lineTo(jointX, jointY);
-      ctx.lineTo(tipX, tipY);
+      ctx.ellipse(cx, bodyY + 4, R * 1.2, R * 0.95, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(22, 4, 8, 0.98)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(200, 40, 50, 0.9)'; ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, bodyY - R * 0.55, R * 0.6, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(30, 6, 10, 0.98)'; ctx.fill();
       ctx.stroke();
-    }
-    const bodyY = footY - R - 6;
-    ctx.beginPath();
-    ctx.ellipse(cx, bodyY + 4, R * 1.2, R * 0.95, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(22, 4, 8, 0.98)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(200, 40, 50, 0.9)'; ctx.lineWidth = 2.2; ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx, bodyY - R * 0.55, R * 0.6, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(30, 6, 10, 0.98)'; ctx.fill();
-    ctx.stroke();
-    // Eyes
-    const eyePulse = 0.7 + 0.3 * Math.sin(t * 4);
-    ctx.fillStyle = `rgba(255, 70, 70, ${eyePulse})`;
-    for (const [dx, dy, rr] of [[-7, -R*0.7, 2.3], [7, -R*0.7, 2.3], [-3, -R*0.5, 1.4], [3, -R*0.5, 1.4]]) {
-      ctx.beginPath(); ctx.arc(cx + dx, bodyY + dy, rr, 0, Math.PI * 2); ctx.fill();
+      const eyePulse = 0.7 + 0.3 * Math.sin(t * 4);
+      ctx.fillStyle = `rgba(255, 70, 70, ${eyePulse})`;
+      for (const [dx, dy, rr] of [[-7, -R*0.7, 2.3], [7, -R*0.7, 2.3], [-3, -R*0.5, 1.4], [3, -R*0.5, 1.4]]) {
+        ctx.beginPath(); ctx.arc(cx + dx, bodyY + dy, rr, 0, Math.PI * 2); ctx.fill();
+      }
     }
     // Big HP bar
     const barW = 180, barY = 30;
@@ -1234,6 +1862,8 @@
     }
     drawSpiderInScene();
     drawTeamInScene();
+    drawFxAttacks();
+    drawFxDamageNumbers();
     drawSceneLabel();
     drawSceneFade();
   }
@@ -1245,7 +1875,7 @@
     const t = performance.now() / 1000;
     const cx = w * 0.34;
     // Halo/backdrop for state
-    if (team.inBattle) {
+    if (inBattle()) {
       const pulse = 0.55 + 0.35 * Math.sin(t * 5);
       ctx.beginPath(); ctx.arc(cx, groundY - 16, 38, 0, Math.PI * 2);
       ctx.strokeStyle = `rgba(255, 80, 80, ${pulse})`;
@@ -1258,12 +1888,36 @@
       ctx.lineWidth = 2; ctx.stroke();
     }
     // 3 figures side-by-side
-    const spacing = 22;
+    const spacing = 100;
+    const activeIdx = state.battle && state.battle.pendingInput && state.battle.pendingInput.kind === 'member'
+      ? state.battle.pendingInput.idx : -1;
     for (let i = 0; i < team.members.length; i++) {
       const m = team.members[i];
       const offsetX = (i - 1) * spacing;
       const bob = Math.sin(t * 1.7 + i * 1.2) * 1.2;
-      drawFigure(cx + offsetX, groundY + bob, m.color, t * 1.7 + i, 1.2);
+      if (m.hp <= 0) {
+        // Down: grey silhouette
+        drawFigure(cx + offsetX, groundY + bob, [0.35, 0.35, 0.4], t * 1.7 + i, 1.0);
+        ctx.fillStyle = 'rgba(255, 80, 80, 0.85)';
+        ctx.font = '10px -apple-system, system-ui'; ctx.textAlign = 'center';
+        ctx.fillText('✕', cx + offsetX, groundY - 28);
+        ctx.textAlign = 'start';
+      } else if (!drawSprite(SPRITES[m.cls], cx + offsetX, groundY + bob, 192)) {
+        drawFigure(cx + offsetX, groundY + bob, m.color, t * 1.7 + i, 1.2);
+      }
+      // Active turn marker
+      if (i === activeIdx) {
+        const pulse = 0.55 + 0.45 * Math.sin(t * 6);
+        ctx.strokeStyle = `rgba(255, 230, 120, ${pulse})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(cx + offsetX, groundY - 14, 20, 0, Math.PI * 2); ctx.stroke();
+      }
+      // Barrier halo
+      if (m.statusEffects.some(s => s.type === 'barrier')) {
+        ctx.strokeStyle = 'rgba(140, 200, 255, 0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(cx + offsetX, groundY - 14, 24, 0, Math.PI * 2); ctx.stroke();
+      }
     }
   }
 
@@ -1272,6 +1926,105 @@
     const w = canvas.clientWidth, h = canvas.clientHeight;
     ctx.fillStyle = `rgba(0, 0, 0, ${1 - state.sceneFade})`;
     ctx.fillRect(0, 0, w, h);
+  }
+
+  // Screen position of an FX target (member or enemy).
+  function getEntityScreenPos(ref) {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const groundY = h - 140;
+    if (!ref) return [w * 0.5, groundY - 30];
+    if (ref.kind === 'member') {
+      const spacing = 22;
+      return [w * 0.34 + (ref.idx - 1) * spacing, groundY - 16];
+    }
+    if (ref.kind === 'enemy') {
+      if (ref.enemy && ref.enemy.kind === 'spider') return [w * 0.72, groundY - 44];
+      return [w * 0.68, groundY - 28];
+    }
+    return [w * 0.5, groundY - 30];
+  }
+
+  function applyAlpha(tpl, a) {
+    return tpl.replace('%A%', a.toFixed(3));
+  }
+
+  function drawFxAttacks() {
+    const now = performance.now();
+    state.fx.attacks = state.fx.attacks.filter(fx => now - fx.t0 < fx.duration);
+    for (const fx of state.fx.attacks) {
+      const age = (now - fx.t0) / fx.duration; // 0..1
+      const alpha = 1 - age;
+      if (fx.style === 'heal') {
+        const [tx, ty] = getEntityScreenPos(fx.to);
+        ctx.strokeStyle = applyAlpha(fx.color, alpha);
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 5; i++) {
+          const a = i * Math.PI * 0.4 + age * Math.PI * 2;
+          const rr = 20 + age * 8;
+          ctx.beginPath();
+          ctx.arc(tx, ty - 4, rr, a, a + 0.6);
+          ctx.stroke();
+        }
+        // Inner glow
+        const grd = ctx.createRadialGradient(tx, ty - 4, 0, tx, ty - 4, 30);
+        grd.addColorStop(0, applyAlpha(fx.color, alpha * 0.8));
+        grd.addColorStop(1, applyAlpha(fx.color, 0));
+        ctx.fillStyle = grd;
+        ctx.beginPath(); ctx.arc(tx, ty - 4, 30, 0, Math.PI * 2); ctx.fill();
+      } else if (fx.style === 'shield') {
+        const [tx, ty] = getEntityScreenPos(fx.to);
+        ctx.strokeStyle = applyAlpha(fx.color, alpha);
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(tx, ty - 8, 22 + age * 14, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(tx, ty - 8, 12 + age * 6, 0, Math.PI * 2); ctx.stroke();
+      } else if (fx.style === 'aoe') {
+        const [cx, cy] = getEntityScreenPos(fx.from);
+        ctx.strokeStyle = applyAlpha(fx.color, alpha);
+        ctx.lineWidth = 3;
+        const r = 20 + age * 70;
+        ctx.beginPath(); ctx.arc(cx, cy - 6, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = applyAlpha(fx.color, alpha * 0.5);
+        ctx.beginPath(); ctx.arc(cx, cy - 6, r * 0.6, 0, Math.PI * 2); ctx.stroke();
+      } else {
+        // 'line' — projectile-style beam from attacker to target
+        const [fx1, fy1] = getEntityScreenPos(fx.from);
+        const [fx2, fy2] = getEntityScreenPos(fx.to);
+        const ay1 = fy1 - 14, ay2 = fy2 - 14;
+        ctx.strokeStyle = applyAlpha(fx.color, alpha);
+        ctx.lineWidth = 3 - age * 1.5;
+        ctx.beginPath();
+        ctx.moveTo(fx1, ay1); ctx.lineTo(fx2, ay2);
+        ctx.stroke();
+        // Impact flash at target
+        const flashR = 10 + age * 18;
+        const grd = ctx.createRadialGradient(fx2, ay2, 0, fx2, ay2, flashR);
+        grd.addColorStop(0, applyAlpha(fx.color, alpha * 0.9));
+        grd.addColorStop(1, applyAlpha(fx.color, 0));
+        ctx.fillStyle = grd;
+        ctx.beginPath(); ctx.arc(fx2, ay2, flashR, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+
+  function drawFxDamageNumbers() {
+    const now = performance.now();
+    state.fx.damageNumbers = state.fx.damageNumbers.filter(d => now - d.t0 < d.duration);
+    for (const d of state.fx.damageNumbers) {
+      const age = (now - d.t0) / d.duration; // 0..1
+      const alpha = age < 0.7 ? 1 : Math.max(0, 1 - (age - 0.7) / 0.3);
+      const [ex, ey] = getEntityScreenPos(d.ref);
+      const yOffset = 42 + age * 40;
+      const size = d.big ? 20 : 15;
+      ctx.font = `bold ${size}px -apple-system, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = `rgba(0, 0, 0, ${alpha})`;
+      ctx.lineWidth = 3.5;
+      ctx.strokeText(d.text, ex, ey - yOffset);
+      ctx.fillStyle = applyAlpha(d.color, alpha);
+      ctx.fillText(d.text, ex, ey - yOffset);
+      ctx.textAlign = 'start';
+    }
   }
 
   // ===== Minimap (travel UI) ===============================================
@@ -1463,7 +2216,7 @@
   const hudVibs   = document.getElementById('hud-vibs');
   const hudMain   = document.getElementById('hud-main');
   const hudGold   = document.getElementById('hud-gold');
-  const logEl     = document.getElementById('log');
+  const actionTextEl = document.getElementById('actionText');
   const banner    = document.getElementById('banner');
   const teamEl    = document.getElementById('team');
   const actionsEl = document.getElementById('actions');
@@ -1476,11 +2229,15 @@
       + (state.saved ? ` · saved ${state.saved}` : '')
       + (state.lost  ? ` · lost ${state.lost}`  : '');
     hudTurn.textContent = `Turn ${state.globalTurn + 1}`;
+    let spiderText;
     if (state.spider.defeated) {
-      hudSpider.textContent = 'Spider slain';
+      spiderText = 'Spider slain';
+    } else if (inBattle() && spiderEngagedInBattle()) {
+      spiderText = `Spider ${state.spider.hp}/${state.spider.maxHp} · ENGAGED`;
     } else {
-      hudSpider.textContent = `Spider ${state.spider.hp}/${state.spider.maxHp} · acts every turn`;
+      spiderText = `Spider ${state.spider.hp}/${state.spider.maxHp} · speed ${SPIDER_SPEED}`;
     }
+    hudSpider.innerHTML = `<span class="face"></span><span>${spiderText}</span>`;
     hudVibs.textContent = state.vibrations.length
       ? `${state.vibrations.length} vibration${state.vibrations.length !== 1 ? 's' : ''} on the web`
       : 'No vibrations';
@@ -1496,42 +2253,76 @@
 
   function renderTeamPanel() {
     if (!team) { teamEl.innerHTML = ''; return; }
-    const hpPct = Math.max(0, team.hp) / team.maxHp * 100;
-    const hpCls = hpPct > 60 ? '' : (hpPct > 30 ? 'mid' : 'lo');
-    const members = team.members.map(m => {
+    const activeIdx = state.battle && state.battle.pendingInput && state.battle.pendingInput.kind === 'member'
+      ? state.battle.pendingInput.idx : -1;
+    const members = team.members.map((m, i) => {
       const [r, g, b] = m.color.map(v => Math.round(v * 255));
+      const hpPct = Math.max(0, m.hp) / m.maxHp * 100;
+      const hpCls = m.hp <= 0 ? 'down' : (hpPct > 60 ? '' : (hpPct > 30 ? 'mid' : 'lo'));
+      const activeTag = (i === activeIdx) ? `<span class="turn">▶ TURN</span>` : '';
+      const downTag   = (m.hp <= 0) ? `<span class="down">DOWN</span>` : '';
+      const barrier = m.statusEffects.some(s => s.type === 'barrier') ? `<span class="status">🛡</span>` : '';
+      const portraitSrc = `art/portrait_${m.cls}.png`;
+      const gearBits = ['weapon', 'body', 'trinket'].map(slot => {
+        const id = m.equipped && m.equipped[slot];
+        if (!id) return `<span class="gear empty">${slot[0].toUpperCase()}</span>`;
+        const def = ITEMS[id];
+        return `<span class="gear" title="${def.name}">${def.glyph}</span>`;
+      }).join('');
+      const statDeltas = ['str','agi','wis'].map(k => {
+        const d = statDelta(m, k);
+        return d ? ` <span class="gd">${d>0?'+':''}${d}</span>` : '';
+      });
       return `
-        <div class="member">
-          <div class="dot" style="background:rgb(${r},${g},${b});color:rgb(${r},${g},${b})"></div>
-          <div>
-            <div class="nm">${m.name}</div>
-            <div class="rl">${m.role}</div>
-            <div class="st">STR ${m.stats.strength} · AGI ${m.stats.agility} · WIS ${m.stats.wisdom}</div>
+        <div class="member ${i === activeIdx ? 'active' : ''} ${m.hp <= 0 ? 'dead' : ''}">
+          <div class="portrait" style="border-color:rgb(${r},${g},${b});box-shadow:0 0 8px rgba(${r},${g},${b},0.55)">
+            <img src="${portraitSrc}" alt="${m.role}">
+          </div>
+          <div class="mbody">
+            <div class="nm">${m.name} ${activeTag}${downTag}${barrier}</div>
+            <div class="rl">${m.role} · spd ${m.speed}</div>
+            <div class="mhprow">
+              <div class="mhpbar"><div class="mhpfill ${hpCls}" style="width:${hpPct}%"></div></div>
+              <div class="mhptext">${Math.max(0, m.hp)}/${m.maxHp}</div>
+            </div>
+            <div class="st">STR ${m.stats.strength}${statDeltas[0]} · AGI ${m.stats.agility}${statDeltas[1]} · WIS ${m.stats.wisdom}${statDeltas[2]}</div>
+            <div class="gear-row">${gearBits}</div>
           </div>
         </div>`;
     }).join('');
-    const pill = (key, label) => {
-      const n = team.items[key];
-      return `<span class="pill${n === 0 ? ' zero' : ''}">${label} ${n}</span>`;
+    const pill = (key) => {
+      const n = team.items[key] || 0;
+      const def = ITEMS[key];
+      return `<span class="pill${n === 0 ? ' zero' : ''}" title="${def.name}">${def.glyph} ${n}</span>`;
     };
     teamEl.innerHTML = `
-      <div class="hdr"><span>Team</span><span>3 adventurers</span></div>
-      <div class="hprow">
-        <div class="hpbar"><div class="hpfill ${hpCls}" style="width:${hpPct}%"></div></div>
-        <div class="hptext">HP ${Math.max(0, team.hp)}/${team.maxHp}</div>
-      </div>
+      <div class="hdr"><span>Party</span><span>${livingMembers().length}/3 alive</span></div>
       ${members}
       <div class="items">
-        ${pill('shoes', '👟')}
-        ${pill('sword', '⚔')}
-        ${pill('honey', '🦋')}
-        ${pill('snail', '🐌')}
-        ${pill('frog',  '🐸')}
+        ${CONSUMABLE_IDS.map(pill).join('')}
       </div>`;
   }
 
-  function renderLog() {
-    logEl.innerHTML = state.logLines.map(l => `<div class="line">${l}</div>`).join('');
+  // Action-text ticker: fade recent lines near the top-center of the scene.
+  let lastActionHtml = '';
+  function tickActionText() {
+    const now = performance.now();
+    // Prune expired
+    while (actionLog.length && now - actionLog[0].t0 > 3200) actionLog.shift();
+    let html = '';
+    // Render newest first; CSS uses flex column-reverse, so DOM order = oldest→newest
+    for (let i = 0; i < actionLog.length; i++) {
+      const a = actionLog[i];
+      const age = now - a.t0;
+      // Fade begins at 1800ms, done at 3200ms
+      const alpha = age < 1800 ? 1 : Math.max(0, 1 - (age - 1800) / 1400);
+      const isLatest = i === actionLog.length - 1;
+      html += `<div class="action-line${isLatest ? ' latest' : ''}" style="opacity:${alpha.toFixed(2)}">${a.text}</div>`;
+    }
+    if (html !== lastActionHtml) {
+      actionTextEl.innerHTML = html;
+      lastActionHtml = html;
+    }
   }
 
   function showBanner(won) {
@@ -1552,13 +2343,19 @@
     }
   }
 
-  // Contextual action bar based on the node type.
+  // Contextual action bar.
   function updateActionBar() {
     actionsEl.innerHTML = '';
     if (!team || state.runOutcome) return;
+
+    if (inBattle()) {
+      renderBattleActions();
+      return;
+    }
+
     const nd = currentND();
 
-    // Universal: Wait + Honey aim
+    // Universal out-of-battle: Wait + Honey aim
     actionsEl.append(makeBtn('⏳ Wait', performWait));
     const honeyBtn = makeBtn(
       `🦋 Honey (${team.items.honey})`,
@@ -1572,28 +2369,34 @@
     if (state.honeyAim) honeyBtn.classList.add('armed');
     actionsEl.append(honeyBtn);
 
-    // Attack big spider (if engaged & alive)
-    if (team.inBattle && !state.spider.defeated) {
-      const ab = makeBtn('⚔ Attack Spider', performAttack);
-      ab.classList.add('attack');
-      actionsEl.append(ab);
-    }
-
     if (!nd) return;
     switch (nd.type) {
       case 'shop': {
-        for (const key of ['shoes','sword','honey','snail','frog']) {
-          if (!nd.stock[key]) continue;
-          const label = `${ITEM_GLYPH[key]} ${PRICES[key]}g ×${nd.stock[key]}`;
-          const btn = makeBtn(label, () => performBuy(key), state.totalGold < PRICES[key]);
+        // Order stock: consumables first, then gear by tier/price.
+        const stockIds = Object.keys(nd.stock).filter(k => nd.stock[k] > 0);
+        stockIds.sort((a, b) => {
+          const A = ITEMS[a], B = ITEMS[b];
+          const ka = A.kind === 'consumable' ? 0 : 1;
+          const kb = B.kind === 'consumable' ? 0 : 1;
+          if (ka !== kb) return ka - kb;
+          return A.price - B.price;
+        });
+        for (const key of stockIds) {
+          const def = ITEMS[key];
+          const label = `${def.glyph} ${def.name} · ${def.price}g ×${nd.stock[key]}`;
+          const disabled = state.totalGold < def.price
+            || (def.cls && !team.members.some(m => m.cls === def.cls && m.hp > 0));
+          const btn = makeBtn(label, () => performBuy(key), disabled);
           btn.classList.add('shop');
+          if (def.cls) btn.title = `${def.name} · ${def.cls} only`;
           actionsEl.append(btn);
         }
         break;
       }
       case 'village':
       case 'base': {
-        actionsEl.append(makeBtn('🔥 Rest (full HP)', performRest, team.hp === team.maxHp));
+        const allFull = team.members.every(m => m.hp === m.maxHp);
+        actionsEl.append(makeBtn('🔥 Rest (full HP)', performRest, allFull));
         if (nd.type === 'base' && team.carrying === 'main') {
           const eb = makeBtn('🏆 Escape with Gem', performEscape);
           eb.classList.add('win');
@@ -1609,8 +2412,83 @@
         }
         break;
       }
-      // hub / treasure / empty: no extra buttons (hub auto-grabs gem;
-      // treasure auto-picks up; empty has nothing).
+    }
+  }
+
+  function renderBattleActions() {
+    const pending = state.battle.pendingInput;
+    if (!pending || pending.kind !== 'member') {
+      const label = document.createElement('div');
+      label.className = 'battle-wait';
+      label.textContent = '… enemy acting';
+      actionsEl.append(label);
+      return;
+    }
+    const member = team.members[pending.idx];
+
+    // Ally target selection mode
+    if (state.battle.awaitTarget) {
+      const { skillId } = state.battle.awaitTarget;
+      const sk = SKILLS[skillId];
+      const label = document.createElement('div');
+      label.className = 'battle-label';
+      label.textContent = `${sk.name}: pick ally →`;
+      actionsEl.append(label);
+      for (const ally of team.members) {
+        if (ally.hp <= 0) continue;
+        const btn = makeBtn(`${ally.name} (${ally.hp}/${ally.maxHp})`, () => performSkill(skillId, ally));
+        btn.classList.add('ally');
+        actionsEl.append(btn);
+      }
+      const cancel = makeBtn('Cancel', () => { state.battle.awaitTarget = null; updateActionBar(); });
+      actionsEl.append(cancel);
+      return;
+    }
+
+    // Header: whose turn
+    const hdr = document.createElement('div');
+    hdr.className = 'battle-label';
+    hdr.textContent = `${member.name} (${member.role})`;
+    actionsEl.append(hdr);
+
+    // Skill buttons
+    const cls = CLASSES[member.cls];
+    for (const skillId of cls.skills) {
+      const sk = SKILLS[skillId];
+      const cd = member.cooldowns[skillId] || 0;
+      const desc = sk.describe ? sk.describe(member) : '';
+      const label = cd > 0 ? `${sk.glyph} ${sk.name} · CD ${cd}` : `${sk.glyph} ${sk.name}`;
+      const btn = makeBtn(label, () => {
+        if (sk.target === 'ally') {
+          state.battle.awaitTarget = { skillId, actorIdx: pending.idx };
+          updateActionBar();
+        } else {
+          performSkill(skillId);
+        }
+      }, cd > 0);
+      btn.title = desc;
+      btn.classList.add('skill');
+      if (sk.target === 'ally') btn.classList.add('ally');
+      else btn.classList.add('attack');
+      actionsEl.append(btn);
+    }
+
+    // Run
+    const runBtn = makeBtn(`🏃 Run (30%)`, performRun);
+    runBtn.classList.add('run');
+    actionsEl.append(runBtn);
+
+    // Honey still available in battle
+    if (team.items.honey > 0) {
+      const honeyBtn = makeBtn(
+        `🦋 Honey (${team.items.honey})`,
+        () => {
+          state.honeyAim = !state.honeyAim;
+          updateAimBar(); updateActionBar();
+        }
+      );
+      if (state.honeyAim) honeyBtn.classList.add('armed');
+      actionsEl.append(honeyBtn);
     }
   }
 
@@ -1650,8 +2528,8 @@
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === 'escape' && state.honeyAim) { state.honeyAim = false; updateAimBar(); updateActionBar(); }
-    if (k === 'w' && !state.runOutcome) performWait();
-    if (k === 'a' && !state.runOutcome && team && team.inBattle) performAttack();
+    if (k === 'w' && !state.runOutcome && !inBattle()) performWait();
+    if (k === 'r' && !state.runOutcome && inBattle()) performRun();
     if (k === 'h' && !state.runOutcome && team && team.items.honey > 0) {
       state.honeyAim = !state.honeyAim; updateAimBar(); updateActionBar();
     }
@@ -1683,6 +2561,7 @@
     if (state.sceneFade < 1) state.sceneFade = Math.min(1, state.sceneFade + dt * 3.2);
     renderScene();
     drawMinimap();
+    tickActionText();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
