@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Interdimensional Express — Defense</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; height: 100%; background: #05050a; overflow: hidden;
+      font-family: -apple-system, system-ui, 'Segoe UI', sans-serif;
+      color: rgba(255,255,255,0.88);
+    }
+    #game { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+    .panel {
+      position: fixed;
+      background: rgba(10, 8, 18, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 8px;
+      padding: 10px 14px;
+      backdrop-filter: blur(6px);
+      font: 12px/1.55 -apple-system, system-ui, sans-serif;
+      user-select: none; pointer-events: none;
+      max-width: 260px;
+    }
+    #top-left    { left: 14px;  top: 14px; }
+    #top-right   { right: 14px; top: 14px; }
+    #bottom-left { left: 14px;  bottom: 14px; }
+    #bottom-right{ right: 14px; bottom: 14px; }
+
+    .title {
+      letter-spacing: 0.18em; color: rgba(255, 255, 255, 0.48);
+      font-size: 10px; text-transform: uppercase; margin-bottom: 4px;
+    }
+    .row { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+    .dim { color: rgba(255,255,255,0.55); }
+    .bar { background: rgba(255,255,255,0.10); height: 6px; border-radius: 3px; overflow: hidden; margin: 3px 0 4px; }
+    .bar > div { height: 100%; background: linear-gradient(90deg, #ffd36a, #ff8c3a); transition: width 0.15s linear; }
+    .bar.hp > div { background: linear-gradient(90deg, #56e08f, #3aa9ff); }
+    .key {
+      display: inline-block; padding: 0 6px; margin: 0 2px;
+      border: 1px solid rgba(255,255,255,0.25); border-radius: 4px;
+      font-size: 10px; line-height: 16px; min-width: 10px; text-align: center;
+      color: rgba(255,255,255,0.85);
+    }
+    .pill {
+      display: inline-block; padding: 1px 8px; border-radius: 10px;
+      font-size: 11px; border: 1px solid rgba(255,255,255,0.15);
+      margin-right: 4px;
+    }
+    .pill.active { background: rgba(255, 211, 106, 0.22); border-color: #ffd36a; color: #ffe3a0; }
+
+    #banner {
+      position: fixed; left: 50%; top: 28%; transform: translateX(-50%);
+      font: 600 26px/1.2 -apple-system, system-ui, sans-serif;
+      color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,0.75);
+      padding: 16px 28px; border-radius: 10px;
+      background: rgba(20, 14, 30, 0.88); border: 1px solid rgba(255,255,255,0.15);
+      pointer-events: none; text-align: center;
+      display: none;
+    }
+    #banner .sub { display: block; margin-top: 6px; font-size: 13px; font-weight: 400; color: rgba(255,255,255,0.7); }
+
+    #toast {
+      position: fixed; left: 50%; top: 10%; transform: translateX(-50%);
+      padding: 6px 14px; border-radius: 6px;
+      background: rgba(30, 22, 44, 0.9); border: 1px solid rgba(255,255,255,0.12);
+      font: 12px/1.3 -apple-system, system-ui, sans-serif;
+      pointer-events: none; opacity: 0; transition: opacity 0.25s;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="top-left" class="panel">
+    <div class="title">Run</div>
+    <div id="map-name" class="row"><span>—</span><span class="dim" id="map-idx">Map 1/3</span></div>
+    <div class="bar"><div id="map-bar" style="width:0%"></div></div>
+    <div class="row"><span class="dim">Scrap</span><span id="scrap">0</span></div>
+    <div class="row"><span class="dim">Kills</span><span id="kills">0</span></div>
+  </div>
+
+  <div id="top-right" class="panel">
+    <div class="title">Train</div>
+    <div class="row"><span class="dim">Engine HP</span><span id="engine-hp">100/100</span></div>
+    <div class="bar hp"><div id="engine-bar" style="width:100%"></div></div>
+    <div class="row"><span class="dim">Speed</span><span id="speed">—</span></div>
+    <div id="train-status" class="dim" style="margin-top:4px;">Rolling</div>
+  </div>
+
+  <div id="bottom-left" class="panel">
+    <div class="title">P1 · Commander</div>
+    <div style="margin-bottom:4px;">Click car slot to deploy. Right-click to dismiss.</div>
+    <div id="unit-pills" style="margin-bottom:4px;">
+      <span class="pill" data-unit="rifle"><span class="key">1</span> Rifle <span class="dim" id="c-rifle">20</span></span>
+      <span class="pill" data-unit="cannon"><span class="key">2</span> Cannon <span class="dim" id="c-cannon">50</span></span>
+      <span class="pill" data-unit="guard"><span class="key">3</span> Guard <span class="dim" id="c-guard">30</span></span>
+    </div>
+    <div id="selected-unit" class="dim">Selected: Rifle</div>
+  </div>
+
+  <div id="bottom-right" class="panel">
+    <div class="title">P2 · Engineer</div>
+    <div><span class="key">A</span><span class="key">D</span> Walk along train</div>
+    <div><span class="key">E</span> Hold: repair car / restart engine / disarm trap</div>
+    <div><span class="key">B</span> Build new car at back <span class="dim">(<span id="c-car">80</span>)</span></div>
+    <div id="engineer-status" class="dim" style="margin-top:4px;">Idle</div>
+  </div>
+
+  <div id="banner"></div>
+  <div id="toast"></div>
+
+  <script src="main.js"></script>
+</body>
+</html>

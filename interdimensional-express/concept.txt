@@ -1,0 +1,67 @@
+Interdimensional Express — Defense Run
+
+Pitch
+Side-scrolling co-op train defense. The train stays centered on screen; the
+world scrolls past it. Two players share one keyboard and split roles. You
+ride through a sequence of biomes; each biome is a map with an end station.
+Reach the station to advance; fail to protect the engine and the run ends.
+
+View
+Horizontal side-view. Train is fixed at the right third of the screen, engine
+at the front (rightmost car). New cars attach at the back (left). Parallax
+background (far / mid / near silhouettes + track ties) scrolls to simulate
+travel. When the engine stalls, the world stops scrolling.
+
+Roles
+  P1 — Commander (mouse + number keys)
+    Places defense units on the roof slots of cars.
+      1  Rifle   — 20 scrap · fast shots · medium range
+      2  Cannon  — 50 scrap · splash damage · long range · slow cadence
+      3  Guard   — 30 scrap · melee · kills enemies that board the car
+    Left-click a slot to deploy the selected unit. Right-click to dismiss
+    (50% refund). Empty roof slots are dashed circles. Range rings preview
+    on hover.
+
+  P2 — Engineer (WASD + E/B)
+    Walks along the roof of the train. Holds E to perform the most relevant
+    action near his position, in priority:
+      · Disarm a nearby track trap (~2.4s)
+      · Restart a stalled engine when near the engine (~2.2s)
+      · Repair damaged cars / engine (passive while holding E)
+    Press B at the back coupling to attach a new car (80 scrap).
+
+Enemies
+  Raider     — ground. Runs at a chosen car, climbs the side, attacks units
+               on that roof or chews the car itself.
+  Saboteur   — ground. Runs to a car, plants a fused trap on the tracks,
+               retreats. Trap detonation damages engine and stalls it.
+  Glider     — air. Dives at a car roof, lands, fights like a raider.
+  Guardian   — boss. Spawns at 92% map distance. Must be killed before the
+               station is reached.
+
+Maps (3)
+  1. Steppe of Ash   — length 900, difficulty 1.0, spawn cadence 2.6s base
+  2. Glass Desert    — length 1200, difficulty 1.5, spawn cadence 2.0s
+  3. Void Between    — length 1500, difficulty 2.1, spawn cadence 1.5s
+Enemy HP and damage scale with difficulty. Rewards (scrap on kill) scale too.
+
+Train
+  · Engine HP (100): if it hits 0, defeat. Below 15%, train cannot move.
+  · Each non-engine car has 60 HP and 2 roof slots. Cars destroyed reduce
+    defenses and push remaining cars' indices left. Units on a destroyed
+    car are lost.
+  · Track trap detonation stalls the engine for ~5 seconds and deals a
+    chunk of engine damage. Engineer can restart earlier by holding E.
+
+Run loop
+  1. Deploy initial units, train departs.
+  2. Enemies spawn in waves that intensify with distance.
+  3. Commander builds the defensive fire. Engineer keeps the train alive.
+  4. Boss spawns near 92% of map distance. Kill it, then the map completes
+     automatically and the next map loads.
+  5. Clear all three maps to win.
+
+Controls summary
+  P1: mouse move / left-click / right-click · 1/2/3 select unit type
+  P2: A/D walk · E hold action · B build car
+  Global: R restart after defeat / victory

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Clock Town Loop</title>
+  <style>
+    :root {
+      --bg: #07070b;
+      --panel: #131319;
+      --panel-2: #1c1c25;
+      --ink: #e8e8ee;
+      --dim: #8a8a96;
+      --warn: #ff8080;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--bg); color: var(--ink);
+      font-family: 'JetBrains Mono', Menlo, Consolas, monospace;
+      font-size: 13px;
+      min-height: 100%;
+    }
+    body {
+      display: flex; flex-direction: row;
+      gap: 16px; padding: 16px;
+      align-items: flex-start;
+    }
+    #stage {
+      display: flex; flex-direction: column; gap: 8px;
+      position: relative;
+    }
+    canvas#view {
+      background: #0a0a0e;
+      border: 1px solid #25252f;
+      image-rendering: pixelated;
+      display: block;
+    }
+    #help {
+      color: var(--dim); font-size: 11px;
+      max-width: 720px; line-height: 1.5;
+    }
+    #help kbd {
+      background: var(--panel-2);
+      border: 1px solid #2c2c38;
+      border-bottom-width: 2px;
+      padding: 0 6px; border-radius: 3px;
+      color: var(--ink);
+      font-family: inherit; font-size: 11px;
+    }
+    #side {
+      display: flex; flex-direction: column; gap: 12px;
+      min-width: 280px; max-width: 320px;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid #25252f;
+      padding: 10px 12px;
+      border-radius: 4px;
+    }
+    .panel h2 {
+      margin: 0 0 8px 0;
+      font-size: 11px; letter-spacing: 1.5px;
+      color: var(--dim); text-transform: uppercase;
+      font-weight: 600;
+    }
+    #hud .row {
+      display: flex; justify-content: space-between;
+      padding: 3px 0;
+      border-bottom: 1px dashed #20202a;
+    }
+    #hud .row:last-child { border-bottom: 0; }
+    #hud .lbl { color: var(--dim); }
+    #hud .row.warn span:last-child { color: var(--warn); }
+    #log { max-height: 280px; overflow-y: auto; }
+    .logline {
+      padding: 3px 0;
+      color: #c0c0cc;
+      border-bottom: 1px dashed #1a1a23;
+      line-height: 1.4;
+      font-size: 12px;
+    }
+    .logline:first-child { color: #fff; }
+
+    #banner {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center; justify-content: center;
+      background: rgba(7, 7, 11, 0.88);
+      backdrop-filter: blur(2px);
+    }
+    .bannerInner {
+      text-align: center; padding: 24px 32px;
+      border: 1px solid #3a3a4a;
+      background: #131319;
+      border-radius: 6px;
+      max-width: 480px;
+    }
+    .bannerInner h1 { margin: 0 0 8px 0; font-size: 20px; letter-spacing: 2px; }
+    .bannerInner p { color: var(--dim); margin: 8px 0; }
+    .bannerInner .hint { color: #c8c8d4; font-size: 11px; }
+    .bannerInner button {
+      margin-top: 12px;
+      background: #2c2c40; color: var(--ink);
+      border: 1px solid #44445a;
+      padding: 6px 14px; border-radius: 3px;
+      font-family: inherit; cursor: pointer;
+    }
+    .bannerInner button:hover { background: #3a3a52; }
+
+    .legend { font-size: 11px; line-height: 1.7; color: #c0c0cc; }
+    .legend .sw {
+      display: inline-block; width: 12px; height: 12px;
+      vertical-align: -2px; margin-right: 6px;
+      border: 1px solid #2c2c38;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="help">
+      <kbd>↑↓←→</kbd> / <kbd>WASD</kbd> move (1 tick) ·
+      <kbd>Space</kbd> search (1 tick) ·
+      <kbd>T</kbd> talk to adjacent NPC ·
+      <kbd>M</kbd> coal mark (free) ·
+      <kbd>V</kbd> stash in vault ·
+      <kbd>E</kbd> enter tower ·
+      <kbd>.</kbd> wait (1 tick) ·
+      <kbd>R</kbd> forfeit day
+    </div>
+  </div>
+  <div id="side">
+    <div class="panel">
+      <h2>Status</h2>
+      <div id="hud"></div>
+    </div>
+    <div class="panel">
+      <h2>Legend</h2>
+      <div class="legend">
+        <div><span class="sw" style="background:#3a2f1f"></span>Inn cellar (safe room)</div>
+        <div><span class="sw" style="background:#46402a"></span>Market square</div>
+        <div><span class="sw" style="background:#221122"></span>Tower entrance</div>
+        <div><span style="color:#ffcf6b">V</span> Memory Vault</div>
+        <div><span style="color:#c87aff">T</span> Tower (need 3 fragments)</div>
+        <div><span style="color:#e6c07a">●</span> Baker · <span style="color:#7aa6e6">●</span> Watchman</div>
+        <div><span style="color:#7afaa0">●</span> You</div>
+        <div><span style="color:#ff5070">!</span> Archon patrol (deadly)</div>
+        <div><span style="color:#ddd">×</span> Coal mark (persists)</div>
+        <div><span style="color:#d29560">⬭</span> Bread — pick up for 4 free moves</div>
+        <div><span style="color:#d8e4ff">◆</span> Watchman shard — pick up = 1 fragment</div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Log</h2>
+      <div id="log"></div>
+    </div>
+    <div class="panel">
+      <h2>Goal</h2>
+      <div class="legend">
+        Find Tower Key Fragments at <strong style="color:#e6c07a">●</strong> search spots
+        (the glowing one is today's), stash them in the <strong style="color:#ffcf6b">V</strong>ault
+        inside the inn cellar, then enter the <strong style="color:#c87aff">T</strong>ower with 3
+        fragments. Be in a safe room by tick 24.
+        <br><br>
+        <strong>NPC tips:</strong> Baker leaves bread at tick 10 (free moves).
+        Watchman fumbles a shard near the tower at tick 20 on even loops.
+        Stand next to an NPC and press <kbd>T</kbd> for a hint.
+        <br><br>
+        Each loop, Archon patrols the tile you walked on most last loop. Vary your path.
+      </div>
+    </div>
+  </div>
+  <div id="banner"></div>
+
+  <script src="town.js"></script>
+  <script src="sim.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

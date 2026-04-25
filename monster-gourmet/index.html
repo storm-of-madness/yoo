@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Monster Gourmet — Demo</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Lobby overlay -->
+  <div id="lobby" class="lobby">
+    <div class="lobby-card">
+      <h1>Monster Gourmet <span class="tag">demo</span></h1>
+      <p class="sub">몬스터를 사냥해 식재료로 바꾸는 로그라이크. 지금은 1층만 생성됨.</p>
+
+      <label class="field">
+        <span>플레이어 이름</span>
+        <input id="field-name" type="text" maxlength="16" placeholder="Chef" value="Chef">
+      </label>
+
+      <div class="class-picker">
+        <div class="class-label">직업 선택</div>
+        <div class="class-grid" id="class-grid"></div>
+        <div class="class-detail" id="class-detail"></div>
+      </div>
+
+      <div class="row">
+        <button id="btn-host">방 만들기 (호스트)</button>
+      </div>
+
+      <div class="divider">또는</div>
+
+      <label class="field">
+        <span>호스트의 피어 ID</span>
+        <input id="field-peer" type="text" placeholder="mg-xxxxxx">
+      </label>
+      <div class="row">
+        <button id="btn-join">방 참가</button>
+      </div>
+
+      <div id="lobby-status" class="status">PeerJS 로드 중...</div>
+
+      <div id="lobby-id-box" class="id-box hidden">
+        <div class="id-label">내 피어 ID (친구에게 공유):</div>
+        <div class="id-value" id="lobby-my-id">—</div>
+        <div class="hint">연결이 완료되면 자동으로 게임이 시작됩니다.</div>
+      </div>
+
+      <label class="testmode-row">
+        <input type="checkbox" id="test-mode-check">
+        <span>테스트 모드 (층 이동 UI 표시)</span>
+      </label>
+
+      <div class="controls-help">
+        <b>조작</b> · A/D 이동 · Space 점프 · 좌클릭 공격 · 우클릭(아이템) 메뉴 · E 인벤토리 · M 맵
+      </div>
+    </div>
+  </div>
+
+  <!-- Game -->
+  <canvas id="game" width="960" height="540"></canvas>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-line"><span class="k">FLOOR</span> <span id="hud-floor">1</span></div>
+    <div class="hud-line"><span class="k">ROOM</span> <span id="hud-room">1</span></div>
+    <div class="hud-line"><span class="k">HP</span> <span id="hud-hp">100</span></div>
+    <div class="hud-line"><span class="k">PEERS</span> <span id="hud-peers">0</span></div>
+    <button id="hud-map-btn" class="hud-map-btn">🗺 맵 (M)</button>
+    <button id="hud-test-btn" class="hud-test-btn hidden">🧪 TEST — 층 이동 (T)</button>
+    <button id="hud-next-btn" class="hud-next-btn hidden">→ 다음 방</button>
+    <div class="hud-line hud-hint">E 인벤토리 · M 맵 · 우클릭 아이템 메뉴</div>
+  </div>
+
+  <!-- Test mode floor picker (host, when test mode enabled) -->
+  <div id="test-panel" class="test-panel hidden">
+    <div class="test-title">
+      🧪 TEST MODE
+      <span class="test-close" id="test-close">[T 닫기]</span>
+    </div>
+    <div class="test-floors" id="test-floors"></div>
+    <div class="test-hint">버튼을 눌러 해당 층으로 즉시 이동합니다.</div>
+  </div>
+
+  <!-- Level map panel -->
+  <div id="map-panel" class="map-panel hidden">
+    <div class="map-title">
+      LEVEL MAP — FLOOR <span id="map-floor-num">1</span>
+      <span class="map-close" id="map-close">[M 닫기]</span>
+    </div>
+    <div class="map-rooms" id="map-rooms"></div>
+    <div class="map-hint" id="map-hint">현재 방의 몬스터를 모두 처치하면 다음 방을 선택할 수 있습니다.</div>
+  </div>
+
+  <!-- Inventory + status panel -->
+  <div id="inv-panel" class="inv-panel hidden">
+    <div class="inv-title">
+      인벤토리 / 상태
+      <span class="inv-close" id="inv-close">[E 닫기]</span>
+    </div>
+
+    <div class="status-block" id="status-block">
+      <div class="status-row">
+        <span class="s-lbl">CLASS</span>
+        <span class="s-val" id="stat-class">—</span>
+      </div>
+      <div class="status-row">
+        <span class="s-lbl">HP</span>
+        <span class="s-bar"><span class="s-bar-fill" id="stat-hp-fill"></span></span>
+        <span class="s-val" id="stat-hp-num">—</span>
+      </div>
+      <div class="status-row">
+        <span class="s-lbl">DMG</span>
+        <span class="s-val" id="stat-dmg">+0%</span>
+        <span class="s-lbl" style="margin-left:10px">DEF</span>
+        <span class="s-val" id="stat-def">×1.00</span>
+      </div>
+      <div class="status-row">
+        <span class="s-lbl">BUFFS</span>
+        <span class="s-val" id="stat-buffs">—</span>
+      </div>
+      <div class="status-row">
+        <span class="s-lbl">영구</span>
+        <span class="s-val" id="stat-permanent">—</span>
+      </div>
+    </div>
+
+    <div class="equip-block">
+      <div class="block-title">장착</div>
+      <div class="equip-row">
+        <div class="equip-slot" data-equip="tool1"><div class="equip-lbl">도구 1</div><div class="equip-ico"></div><div class="equip-name">비어 있음</div></div>
+        <div class="equip-slot" data-equip="tool2"><div class="equip-lbl">도구 2</div><div class="equip-ico"></div><div class="equip-name">비어 있음</div></div>
+      </div>
+    </div>
+
+    <div class="recipe-block">
+      <div class="block-title">배운 레시피 <span class="r-hint">(쉘터의 🍲 요리솥에서 요리)</span></div>
+      <div class="recipe-list" id="recipe-list"><div class="r-empty">아직 없음</div></div>
+    </div>
+
+    <div class="block-title">아이템</div>
+    <div class="inv-grid" id="inv-grid"></div>
+    <div class="inv-foot">우클릭: 상태·장착·먹기·버리기</div>
+  </div>
+
+  <!-- Context menu (right-click) -->
+  <div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
+
+  <!-- Item status modal -->
+  <div id="status-modal" class="status-modal hidden">
+    <div class="status-card">
+      <div class="status-head">
+        <div class="status-name" id="status-name">—</div>
+        <button class="status-x" id="status-close">×</button>
+      </div>
+      <div class="status-row"><span>종류</span><span id="status-kind">—</span></div>
+      <div class="status-row"><span>신선도</span>
+        <div class="fresh-bar"><div class="fresh-fill" id="status-fresh-fill"></div></div>
+        <span id="status-fresh-num">—</span>
+      </div>
+      <div class="status-row"><span>상태</span><span id="status-grade">—</span></div>
+      <div class="status-row"><span>효율</span><span id="status-eff">—</span></div>
+      <div class="status-desc" id="status-desc">—</div>
+      <div class="status-row"><span>상할 때까지</span><span id="status-ttr">—</span></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- PeerJS from CDN -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

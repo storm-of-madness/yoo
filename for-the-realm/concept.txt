@@ -1,0 +1,98 @@
+Background
+
+The Crownlands are a patch of rolling country north of the capital, bracketed by the cairn-passes and the old chapel ruin at Rook's Rest. For three seasons now a giant — styled the Ogre Lord by those who've survived to name him — has taken the hill keep at the north cairn. Bandit bands have drifted into his shadow for protection and pickings. Trade has stopped. Levies can't be raised.
+
+The King does what kings do: he picks three free-lances and hands them a sealed writ. Ride out, cut a road through, kill the thing at the top. No reinforcements. No retreat. This demo is one such dispatch.
+
+Gameplay — one run at a glance
+
+A party of three heroes (Hunter, Blacksmith, Scholar) starts at Crown Road in the far south of the map. They travel from node to node across an overworld, triggering an encounter at each one. The path branches once — through the Darkwood Trail or the Millstone Ford — and reconverges at Cairn Pass before the final Ogre Keep. Reach Ogre Keep and survive the fight there to win the run.
+
+Each combat is a standalone roll-slot duel. Hero HP and focus persist across combats within a run, so poor play at Toll Bridge makes Darkwood Trail much harder. Between combats the party keeps any relics drafted from loot screens.
+
+If the party is wiped, the run ends — back to the lobby.
+
+Overworld — node graph
+
+A 7-node graph, visualised top-down as the overworld.
+
+  Crown Road (start)
+     │
+  Toll Bridge     — skirmish, 2 bandits, no loot
+     │
+  Rook's Rest     — rest node, party fully heals and gains focus
+     ╱  ╲
+  Darkwood     Millstone
+  (archers)    (3 bandits)
+     ╲  ╱
+  Cairn Pass      — mixed band, 2 bandits + 1 archer
+     │
+  Ogre Keep (BOSS) — the Ogre Lord
+
+Traversal: on the map screen, any node adjacent to the party and not yet completed is lit with a pulsing gold halo. Any player in the party (in multiplayer) can click one to advance. Movement is one-way — once the party passes Rook's Rest and chooses Darkwood or Millstone, they cannot switch branches.
+
+Named nodes and flavor
+
+Crown Road — "The King's seal hangs heavy on your cloak."
+Toll Bridge — "Two roadsmen demand coin you cannot spare."
+Rook's Rest — "A ruined chapel. You camp under what's left of the roof."
+Darkwood Trail — "Arrows in the canopy. Archer patrol."
+Millstone Ford — "Three bandits cross the shallows behind you."
+Cairn Pass — "Steel and bowmen both — these are the Ogre's."
+Ogre Keep — "It smells the crown on you."
+
+Combat — the one we've been prototyping
+
+Turn order is fixed within a fight: Hunter → Blacksmith → Scholar → Enemies → repeat. On your hero's turn:
+
+1. Pick one of two actions. Each has a slot count (2-3 dice).
+2. If the action wants a target, click an enemy or ally.
+3. Dice roll. 1-3 miss, 4-6 hit. Each hit deals the action's damage.
+4. Spend focus to reroll dice. Click a die to lock it; reroll only affects unlocked dice. 1 focus per reroll.
+5. Confirm. Damage/heal/status applies, turn ends.
+
+Heroes (all three always present, claimed in lobby)
+
+Hunter — HP 20, ranged, accurate.
+  Bow Shot: 3 dice, 3 dmg per hit.
+  Quick Step: skip; +1 focus; halve next incoming hit.
+
+Blacksmith — HP 30, melee, heavy.
+  Hammer Swing: 2 dice, 5 dmg per hit.
+  Bulwark: next hit on an ally halved and redirected to self.
+
+Scholar — HP 16, fragile, utility.
+  Arcane Bolt: 3 dice, 4 dmg per hit.
+  Mend: heal an ally for 8.
+
+Focus
+
+Refills to 2 (or 3 with Cracked Focusing Lens) at the start of every combat.
+Rest nodes add +1 focus on top of full heal.
+
+Relics (drafted from loot screens)
+
+Cracked Focusing Lens — +1 focus to all heroes at the start of each combat.
+Dwarfforged Clasp — +4 max HP to all heroes; refills to new max.
+Bowyer's Tally — Hunter's Bow Shot rolls 1 extra die.
+Silver Mend Rune — Scholar's Mend also applies a defended status.
+Brick of Blood-Iron — Blacksmith's Hammer Swing rolls 1 extra die.
+
+Lootable encounters
+
+Toll Bridge: no loot (warm-up).
+Rook's Rest: no loot, but full heal.
+Darkwood Trail: 1-of-2 relic draft on win.
+Millstone Ford: 1-of-2 relic draft on win.
+Cairn Pass: 1-of-2 relic draft on win.
+Ogre Keep: boss win = run victory (no loot screen; credits already rolled).
+
+Multiplayer
+
+1–3 players, each controlling one hero. Empty hero slots are controlled by the host.
+Turn-based, so latency does not matter. Host is authoritative; guests render the latest snapshot and send inputs on their hero's turn.
+Map traversal: any player may click a reachable node — first valid click wins.
+
+Out of scope for this demo
+
+No XP, no character leveling, no kingdom management, no multiple runs stringing together, no permadeath-meta (a lost run isn't remembered between sessions), no random map generation (the 7 nodes are fixed). A real FTK-like would add all of these; here they're deliberately deferred until the core combat and traversal feel right.
